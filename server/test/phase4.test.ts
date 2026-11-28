@@ -9,5 +9,5 @@ test('Phase 4 learning requests require at least one material', () => {
 });
 
 test('Phase 4 provider defaults to the configured real-provider path', () => {
-  assert.equal(env.llmProvider, 'openai');
+  assert.equal(env.llmProvider, 'gemini');
 });
