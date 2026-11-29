@@ -114,8 +114,5 @@ Learning responses are designed to use materials supplied or uploaded by the stu
 
 ## Documentation
 
-- [System Architecture](docs/ARCHITECTURE.md)
-- [Requirements](docs/REQUIREMENTS.md)
-- [Development Guide](docs/DEVELOPMENT.md)
 - [User Manual](docs/USER_MANUAL.md)
 - [Agent Documentation](docs/agents/)
