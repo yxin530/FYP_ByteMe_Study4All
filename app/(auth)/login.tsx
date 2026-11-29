@@ -20,33 +20,18 @@ import {
   GraduationCap,
   Lock,
   Mail,
-  Sparkles,
 } from 'lucide-react-native';
 import { theme } from '@/lib/theme';
 import { useAuth } from '@/lib/authContext';
 import { ApiClientError } from '@/lib/api';
 
 export default function Login() {
-  const { login, loginDemo, sessionExpired, dismissSessionExpired } = useAuth();
-  const [email, setEmail] = useState('aina.rahman@student.edu.my');
-  const [password, setPassword] = useState('password123');
+  const { login, sessionExpired, dismissSessionExpired } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const handleDemoLogin = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      dismissSessionExpired();
-      await loginDemo();
-      router.replace('/(tabs)/home');
-    } catch {
-      setError('Failed to enter demo mode.');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
@@ -190,18 +175,6 @@ export default function Login() {
                 </>
               )}
             </Pressable>
-
-            {/* Demo Mode Button */}
-            <Pressable
-              style={[s.demoButton, loading && s.disabledButton]}
-              onPress={handleDemoLogin}
-              disabled={loading}
-              accessibilityLabel="Explore demo frontend"
-            >
-              <Sparkles size={16} color={theme.colors.violet} />
-              <Text style={s.demoButtonText}>Explore Demo (Frontend Preview)</Text>
-            </Pressable>
-
           </View>
 
           <View style={s.footer}>
@@ -346,23 +319,6 @@ const s = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 15,
-  },
-  demoButton: {
-    height: 44,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.violetSoft,
-    borderWidth: 1,
-    borderColor: theme.colors.violetBorder,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 12,
-  },
-  demoButtonText: {
-    color: theme.colors.violet,
-    fontWeight: '700',
-    fontSize: 13,
   },
   disabledButton: {
     opacity: 0.65,
