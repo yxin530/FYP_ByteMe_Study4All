@@ -816,11 +816,40 @@ function Review({
   const [reviewIndex, setReviewIndex] = useState(0);
   const [loadingExplanation, setLoadingExplanation] = useState(false);
   const [explanations, setExplanations] = useState<
-    Record<string, { explanation: string; correctAnswer: string; sourceReferences: unknown[] }>
+    Record<string, { explanation: string; correctAnswer: string; userAnswer?: string | null; sourceReferences: unknown[] }>
   >({});
 
   const questionsList = quiz?.questions ?? [];
   const currentQuestion = questionsList[reviewIndex];
+
+  // Preload all review answers + explanations from /api/quiz/:quizId/review
+  useEffect(() => {
+    if (!quiz?.quizId) return;
+    let active = true;
+    setLoadingExplanation(true);
+    quizApi
+      .review(quiz.quizId)
+      .then((res) => {
+        if (!active || !res?.questions) return;
+        const next: Record<string, { explanation: string; correctAnswer: string; userAnswer?: string | null; sourceReferences: unknown[] }> = {};
+        for (const q of res.questions) {
+          next[q.id] = {
+            explanation: q.explanation,
+            correctAnswer: q.correctAnswer,
+            userAnswer: q.userAnswer,
+            sourceReferences: [],
+          };
+        }
+        setExplanations((prev) => ({ ...next, ...prev }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingExplanation(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [quiz?.quizId]);
 
   useEffect(() => {
     if (!quiz?.quizId || !currentQuestion?.id) return;
@@ -855,7 +884,7 @@ function Review({
   }, [quiz?.quizId, currentQuestion?.id, explanations]);
 
   const currentExplanation = currentQuestion ? explanations[currentQuestion.id] : null;
-  const userAnswer = currentQuestion ? answers[currentQuestion.id] : undefined;
+  const userAnswer = currentQuestion ? (answers[currentQuestion.id] ?? currentExplanation?.userAnswer ?? undefined) : undefined;
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -898,6 +927,24 @@ function Review({
           );
         })}
 
+        {/* Your Answer vs Correct Answer Summary */}
+        <View style={{ marginTop: 4, marginBottom: 10, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border }}>
+          <Text style={{ fontSize: 13, color: theme.colors.secondary, marginBottom: 4 }}>
+            Your answer:{' '}
+            <Text style={{ fontWeight: '700', color: currentExplanation && userAnswer === currentExplanation.correctAnswer ? theme.colors.green : '#DC2626' }}>
+              {userAnswer || 'Not answered'}
+            </Text>
+          </Text>
+          {currentExplanation?.correctAnswer ? (
+            <Text style={{ fontSize: 13, color: theme.colors.secondary }}>
+              Correct answer:{' '}
+              <Text style={{ fontWeight: '700', color: theme.colors.green }}>
+                {currentExplanation.correctAnswer}
+              </Text>
+            </Text>
+          ) : null}
+        </View>
+
         {/* Grounded Explanation Box */}
         <View style={s.explanation}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
@@ -912,8 +959,15 @@ function Review({
           ) : (
             <>
               <Text style={s.explanationText}>
-                {currentExplanation?.explanation ??
-                  'This answer is derived directly from your grounded course materials.'}
+                {(() => {
+                  const raw = currentExplanation?.explanation ?? '';
+                  const cleaned = raw.replace(/[\uFFFD\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim();
+                  const alphaCount = (cleaned.match(/[a-zA-Z0-9\s.,!?'"():;\-]/g) || []).length;
+                  if (!cleaned || (cleaned.length > 20 && alphaCount / cleaned.length < 0.7)) {
+                    return 'This answer is derived directly from your grounded course materials.';
+                  }
+                  return cleaned;
+                })()}
               </Text>
               {currentExplanation?.correctAnswer ? (
                 <Text style={[s.explanationSource, { marginTop: 6, color: theme.colors.text }]}>

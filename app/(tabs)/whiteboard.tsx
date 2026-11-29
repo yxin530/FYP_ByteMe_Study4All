@@ -188,17 +188,20 @@ export default function WhiteboardScreen() {
   const lastAutoPromptRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const rawAutoPrompt = Array.isArray(params.autoPrompt) ? params.autoPrompt[0] : params.autoPrompt;
+    const rawMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
     if (
-      params.mode === 'ai' &&
-      params.autoPrompt &&
+      rawMode === 'ai' &&
+      rawAutoPrompt &&
       aiHistoryLoaded &&
-      materials.length > 0 &&
-      lastAutoPromptRef.current !== params.autoPrompt
+      lastAutoPromptRef.current !== rawAutoPrompt
     ) {
-      lastAutoPromptRef.current = params.autoPrompt;
-      sendAiMessage(params.autoPrompt);
+      lastAutoPromptRef.current = rawAutoPrompt;
+      setActive(null);
+      setActiveStudyGroup(null);
+      void sendAiMessage(rawAutoPrompt);
     }
-  }, [params.mode, params.autoPrompt, aiHistoryLoaded, materials.length]);
+  }, [params.mode, params.autoPrompt, aiHistoryLoaded]);
   const [conflictDraft, setConflictDraft] = useState<{ content: string; currentContent: string; currentRevision: number } | null>(null);
 
   const bubblePan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
@@ -389,7 +392,15 @@ export default function WhiteboardScreen() {
         appendAiMessage(targetSessionId, { id: `a-${Date.now()}`, role: 'assistant', text: reply });
         return;
       }
-      const targetIds = selectedMaterials.length > 0 ? selectedMaterials : materials.map((m) => m.id);
+      let targetIds = selectedMaterials.length > 0 ? selectedMaterials : materials.map((m) => m.id);
+      if (targetIds.length === 0) {
+        const fetched = await materialsApi.list().catch(() => []);
+        const ready = fetched.filter((m) => m.processing_status === 'ready' && m.version_hash);
+        if (ready.length > 0) {
+          setMaterials(ready);
+          targetIds = ready.map((m) => m.id);
+        }
+      }
       const res: any = await tutorApi.sendMessage({
         message: text,
         materialIds: targetIds,
