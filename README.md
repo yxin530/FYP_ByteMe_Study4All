@@ -7,6 +7,8 @@ The project is aligned with **Sustainable Development Goal 4 (SDG 4): Quality Ed
 ## Table of Contents
 
 - [Main Workflow](#main-workflow)
+  - [Learning Loop](#learning-loop)
+  - [End-to-End System Flow](#end-to-end-system-flow)
 - [Main Features](#main-features)
 - [Technology Stack](#technology-stack)
 - [Project Structure](#project-structure)
@@ -15,6 +17,8 @@ The project is aligned with **Sustainable Development Goal 4 (SDG 4): Quality Ed
 - [Documentation](#documentation)
 
 ## Main Workflow
+
+### Learning Loop
 
 AI Study4All follows a **source-grounded adaptive learning loop**:
 
@@ -32,6 +36,23 @@ flowchart LR
 3. **Grounded Retrieval**: Learning requests retrieve relevant passages from the student's own ready materials. If no supporting material is found, the system declines to guess and asks for material.
 4. **AI Learning Agents**: Grounded passages power the **Tutor**, **Adaptive Quiz** (including *"Why Did I Get This Wrong?"*), **Audio Learning** (transcript review before ElevenLabs TTS), **Learning Quest**, **Study Rescue**, and **Collaborative Whiteboard**.
 5. **Profile & Recommendations**: Quiz outcomes update the student's **AI Learning Profile**, adjusting future quiz difficulty and generating targeted study recommendations.
+
+### End-to-End System Flow
+
+```mermaid
+flowchart TD
+    Mobile["Mobile App (React Native / Expo)"] -->|"HTTPS + Bearer Token"| API["Node.js / Express API"]
+    API -->|"Verify JWT & Scope"| Auth["Supabase Auth & PostgreSQL (RLS)"]
+    API -->|"Store Files & Audio"| Storage["Supabase Storage"]
+    API -->|"Retrieve Ready Passages"| Retrieval["Material Retrieval Service"]
+    Retrieval --> Auth
+    API -->|"Grounded Context + Prompt"| Agents["AI Orchestrator & Agents"]
+    Agents -->|"Generate Explanations / Quizzes / Plans"| LLM["Gemini LLM API"]
+    Agents -->|"Approved Transcript -> Audio"| TTS["ElevenLabs TTS"]
+    TTS -->|"Upload & Signed Playback URL"| Storage
+    API -->|"Study Reminders"| FCM["Firebase Cloud Messaging"]
+    FCM -->|"Push Notification"| Mobile
+```
 
 ## Main Features
 
