@@ -21,8 +21,37 @@ async function db<T>(path: string, token: string, init: RequestInit = {}): Promi
 const select = 'select=*';
 function groupFilter(id: string) { return `group_id=eq.${encodeURIComponent(id)}`; }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveMemberIds(identifiers: string[], currentUserId: string, token: string): Promise<string[]> {
+  const resolved: string[] = [];
+  for (const raw of identifiers) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    if (UUID_RE.test(clean)) {
+      if (clean !== currentUserId) resolved.push(clean);
+      continue;
+    }
+    const rows = await db<DbRow[]>(
+      `/rest/v1/study_profiles?display_name=ilike.${encodeURIComponent(clean)}&select=user_id,display_name&limit=1`,
+      token,
+    );
+    if (!rows[0]?.user_id) {
+      throw new ApiError(
+        404,
+        'MEMBER_NOT_FOUND',
+        `Could not find a user named "${clean}". Ask them to save their profile in Study Hub or enter their user ID.`,
+      );
+    }
+    if (rows[0].user_id !== currentUserId) {
+      resolved.push(String(rows[0].user_id));
+    }
+  }
+  return [...new Set(resolved)];
+}
+
 export async function createWhiteboardGroup(input: { name: string; memberIds: string[]; studyGroupId?: string }, user: AuthenticatedUser, token: string) {
-  let memberIds = [...new Set(input.memberIds)].filter((id) => id !== user.id);
+  let memberIds = await resolveMemberIds(input.memberIds, user.id, token);
   if (input.studyGroupId) {
     const existing = await db<DbRow[]>(`/rest/v1/study_group_members?group_id=eq.${encodeURIComponent(input.studyGroupId)}&select=user_id`, token);
     if (!existing.some((row) => row.user_id === user.id)) throw new ApiError(403, 'GROUP_ACCESS_DENIED', 'You must belong to the selected study group to create its whiteboard.');

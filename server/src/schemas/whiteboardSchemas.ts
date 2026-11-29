@@ -4,7 +4,7 @@ const uuid = z.string().uuid();
 export const whiteboardGroupParamsSchema = z.object({ id: uuid });
 export const whiteboardCreateGroupSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  memberIds: z.array(uuid).max(30).default([]),
+  memberIds: z.array(z.string().trim().min(1).max(120)).max(30).default([]),
   studyGroupId: uuid.optional(),
 });
 export const whiteboardMessageSchema = z.object({ body: z.string().trim().min(1).max(2000) });

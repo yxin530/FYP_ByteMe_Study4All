@@ -330,7 +330,7 @@ export default function WhiteboardScreen() {
       openGroup(demoGroup);
       return;
     }
-    const memberIds = memberIdsText.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
+    const memberIds = memberIdsText.split(/[,;\n]+/).map((value) => value.trim()).filter(Boolean);
     try {
       const result = await whiteboardApi.createGroup({ name: groupName.trim(), memberIds, ...(studyGroupId ? { studyGroupId } : {}) });
       setGroupName(''); setMemberIdsText(''); setStudyGroupId('');
@@ -1367,7 +1367,7 @@ export default function WhiteboardScreen() {
               </Pressable>
             </View>
             <Text style={[styles.muted, { marginBottom: 10 }]}>
-              Create a shared notes workspace with optional collaborator user IDs (comma-separated).
+              Create a shared notes workspace with optional collaborator names or user IDs (comma-separated).
             </Text>
             <TextInput
               value={groupName}
@@ -1380,7 +1380,7 @@ export default function WhiteboardScreen() {
               value={memberIdsText}
               onChangeText={setMemberIdsText}
               style={styles.input}
-              placeholder="Member user IDs (optional, comma-separated)"
+              placeholder="Member names or user IDs (optional, comma-separated)"
               placeholderTextColor={theme.colors.muted}
               autoCapitalize="none"
             />
