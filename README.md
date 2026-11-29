@@ -4,7 +4,36 @@
 
 The project is aligned with **Sustainable Development Goal 4 (SDG 4): Quality Education**, aiming to make learning more accessible, engaging, and personalized for students.
 
-## Main features
+## Table of Contents
+
+- [Main Workflow](#main-workflow)
+- [Main Features](#main-features)
+- [Technology Stack](#technology-stack)
+- [Project Structure](#project-structure)
+- [Getting Started](#getting-started)
+- [Source-Grounded Learning](#source-grounded-learning)
+- [Documentation](#documentation)
+
+## Main Workflow
+
+AI Study4All follows a **source-grounded adaptive learning loop**:
+
+```mermaid
+flowchart LR
+    A["1. Upload / Snap Material"] --> B["2. Extract & Version"]
+    B --> C["3. Grounded Retrieval"]
+    C --> D["4. AI Learning Agents"]
+    D --> E["5. Profile & Recommendations"]
+    E -->|"Adapts difficulty & focus"| C
+```
+
+1. **Upload / Snap Material**: Students organize subjects/topics and upload text notes, PDFs, or textbook photos.
+2. **Extract & Version**: The backend extracts content, generates a deterministic version hash, and indexes passages in Supabase.
+3. **Grounded Retrieval**: Learning requests retrieve relevant passages from the student's own ready materials. If no supporting material is found, the system declines to guess and asks for material.
+4. **AI Learning Agents**: Grounded passages power the **Tutor**, **Adaptive Quiz** (including *"Why Did I Get This Wrong?"*), **Audio Learning** (transcript review before ElevenLabs TTS), **Learning Quest**, **Study Rescue**, and **Collaborative Whiteboard**.
+5. **Profile & Recommendations**: Quiz outcomes update the student's **AI Learning Profile**, adjusting future quiz difficulty and generating targeted study recommendations.
+
+## Main Features
 
 - **User Registration & Authentication**
 - **Subject & Topic Management**
@@ -21,33 +50,36 @@ The project is aligned with **Sustainable Development Goal 4 (SDG 4): Quality Ed
 - **Live Sync Collaborative Whiteboard** with group chat, shared notes, and grounded AI assistance
 - **Learning Progress Dashboard**, quiz history and performance analysis, and study reminders & notifications
 
-## Technology stack
+## Technology Stack
 
-- React Native, TypeScript, and Expo Router
-- Node.js and Express.js backend
-- Supabase Auth, PostgreSQL, and Supabase Storage
-- LLM API for coordinated learning agents
-- ElevenLabs for text-to-speech
-- Firebase Cloud Messaging for notifications
+- **Mobile**: React Native, TypeScript, and Expo Router
+- **Backend**: Node.js and Express.js
+- **Database, Auth & Storage**: Supabase Auth, PostgreSQL, and Supabase Storage
+- **AI & Speech**: Gemini LLM API (server-side) and ElevenLabs for text-to-speech
+- **Notifications**: Firebase Cloud Messaging
 
-## Project structure
+## Project Structure
 
 ```text
 app/       Mobile screens and navigation
 lib/       Shared mobile utilities and API helpers
 server/    Backend API and agent services
-docs/      Requirements, architecture, development, and report documentation
+test/      Mobile client unit tests
+docs/      Requirements, architecture, development, and user documentation
 ```
 
-## Getting started
+## Getting Started
+
+### Mobile App
 
 ```bash
 npm install
 npm run start
 npm run typecheck
+npm run test:auth
 ```
 
-To start the backend:
+### Backend Server
 
 ```bash
 cd server
@@ -55,13 +87,14 @@ npm install
 npm run dev
 ```
 
-## Source-grounded learning
+## Source-Grounded Learning
 
-Learning responses are designed to use materials supplied or uploaded by the student. The system should request relevant material when the available content is insufficient. Provider credentials and student data belong on the backend.
+Learning responses are designed to use materials supplied or uploaded by the student. The system requests relevant material when the available content is insufficient. Provider credentials and student data belong strictly on the backend.
 
 ## Documentation
 
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Requirements](docs/REQUIREMENTS.md)
 - [Development Guide](docs/DEVELOPMENT.md)
+- [User Manual](docs/USER_MANUAL.md)
 - [Agent Documentation](docs/agents/)
