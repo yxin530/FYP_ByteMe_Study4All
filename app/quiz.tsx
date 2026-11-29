@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useAuth } from '@/lib/authContext';
 import {
   BarChart3,
   Bot,
@@ -576,7 +577,7 @@ function Results({
           <Text style={s.scoreSub}>{score} of {total} correct</Text>
         </View>
 
-        <Text style={s.resultsTitle}>Good effort, Aina!</Text>
+        <Text style={s.resultsTitle}>Good effort, {useAuth().user?.name?.trim().split(/\s+/)[0] || 'Student'}!</Text>
         <Text style={s.subtitle}>
           You're improving on quadratics. Focus on factorising signs to push past 80%.
         </Text>

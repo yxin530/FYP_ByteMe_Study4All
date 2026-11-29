@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { useAuth } from '@/lib/authContext';
 import {
   Bot,
   Check,
@@ -184,6 +185,8 @@ function NewChat({
   setDraft: (value: string) => void;
   onSubmit: (value?: string) => void;
 }) {
+  const { user } = useAuth();
+  const firstName = user?.name?.trim().split(/\s+/)[0] || 'there';
   return (
     <>
       <View style={s.hero}>
@@ -191,7 +194,7 @@ function NewChat({
           <Sparkles size={32} color={theme.colors.violet} />
         </View>
         <Text style={s.greeting}>
-          Hi Aina, what would you like{`\n`}to learn today?
+          Hi {firstName}, what would you like{`\n`}to learn today?
         </Text>
         <Text style={s.description}>
           Every answer is strictly grounded in your uploaded materials and syllabus notes.

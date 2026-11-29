@@ -21,20 +21,42 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { theme } from '@/lib/theme';
-import { profileApi } from '@/lib/api';
+import { materialsApi, profileApi, type LearningProfile } from '@/lib/api';
+import { useAuth } from '@/lib/authContext';
+
+function getInitials(name?: string | null): string {
+  if (!name?.trim()) return 'S';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0][0].toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export default function Home() {
+  const { user } = useAuth();
+  const firstName = user?.name?.trim().split(/\s+/)[0] || 'Student';
+  const initials = getInitials(user?.name);
+
   const [streakDays, setStreakDays] = useState(0);
-  const [overallMastery, setOverallMastery] = useState<number | null>(null);
-  const [totalQuizzes, setTotalQuizzes] = useState<number | null>(null);
+  const [overallMastery, setOverallMastery] = useState<number>(0);
+  const [totalQuizzes, setTotalQuizzes] = useState<number>(0);
+  const [materialCount, setMaterialCount] = useState<number | null>(null);
+  const [profile, setProfile] = useState<LearningProfile | null>(null);
 
   useEffect(() => {
     profileApi
       .get()
       .then((p) => {
+        setProfile(p);
         setStreakDays(p.streakDays ?? 0);
-        setOverallMastery(p.overallMastery ?? null);
-        setTotalQuizzes(p.totalQuizzes ?? p.evidenceReferences?.length ?? null);
+        setOverallMastery(p.overallMastery ?? 0);
+        setTotalQuizzes(p.totalQuizzes ?? p.evidenceReferences?.length ?? 0);
+      })
+      .catch(() => {});
+
+    materialsApi
+      .list()
+      .then((res) => {
+        setMaterialCount(res?.length ?? 0);
       })
       .catch(() => {});
   }, []);
@@ -56,14 +78,14 @@ export default function Home() {
                 <Text style={styles.streakText}>{streakDays} day{streakDays === 1 ? '' : 's'} streak</Text>
               </View>
             </View>
-            <Text style={styles.title}>Hi, Aina 👋</Text>
+            <Text style={styles.title}>Hi, {firstName} 👋</Text>
           </View>
           <Pressable
             style={styles.avatarButton}
             onPress={() => router.push('/(tabs)/profile')}
             accessibilityLabel="View profile"
           >
-            <Text style={styles.avatarText}>AR</Text>
+            <Text style={styles.avatarText}>{initials}</Text>
           </Pressable>
         </View>
 
@@ -76,9 +98,7 @@ export default function Home() {
             <View>
               <Text style={styles.cardOverline}>TODAY'S STUDY GOAL</Text>
               <Text style={styles.studyCardTitle}>
-                {overallMastery !== null
-                  ? `${overallMastery}% overall mastery`
-                  : '3 of 5 tasks completed'}
+                {overallMastery}% overall mastery
               </Text>
             </View>
             <View style={styles.studyIconWrap}>
@@ -87,14 +107,12 @@ export default function Home() {
           </View>
 
           <View style={styles.progressBarBg}>
-            <View style={[styles.progressBarFill, { width: `${overallMastery ?? 60}%` as any }]} />
+            <View style={[styles.progressBarFill, { width: `${Math.min(100, Math.max(0, overallMastery))}%` as any }]} />
           </View>
 
           <View style={styles.studyCardFooter}>
             <Text style={styles.studyCardSub}>
-              {totalQuizzes !== null
-                ? `${totalQuizzes} quiz${totalQuizzes === 1 ? '' : 'zes'} completed · ${streakDays} day streak`
-                : '1h 15m studied · ~45 min remaining'}
+              {totalQuizzes} quiz{totalQuizzes === 1 ? '' : 'zes'} completed · {streakDays} day{streakDays === 1 ? '' : 's'} streak
             </Text>
             <View style={styles.viewPlanLink}>
               <Text style={styles.viewPlanText}>View Plan</Text>
@@ -130,7 +148,11 @@ export default function Home() {
               <BookOpen size={22} color={theme.colors.blue} />
             </View>
             <Text style={styles.actionTitle}>Materials</Text>
-            <Text style={styles.actionDesc}>4 files uploaded · PDF, PPTX, lecture notes</Text>
+            <Text style={styles.actionDesc}>
+              {materialCount === null
+                ? 'Upload PDF, PPTX, or lecture notes'
+                : `${materialCount} file${materialCount === 1 ? '' : 's'} uploaded · PDF, PPTX, lecture notes`}
+            </Text>
             <View style={styles.cardArrow}>
               <ChevronRight size={16} color={theme.colors.secondary} />
             </View>
@@ -193,18 +215,30 @@ export default function Home() {
               <Text style={styles.weakLink}>Weak topics &gt;</Text>
             </Pressable>
           </View>
-          <Text style={styles.recommendTitle}>Revise: Factorising quadratics</Text>
+          <Text style={styles.recommendTitle}>
+            {profile?.recommendations?.[0]?.topic
+              ? `Revise: ${profile.recommendations[0].topic}`
+              : profile?.weakTopics?.[0]?.topic
+                ? `Revise: ${profile.weakTopics[0].topic}`
+                : 'Upload your first study material'}
+          </Text>
           <Text style={styles.recommendBody}>
-            Your last 2 Mathematics quizzes scored below 60% on this topic. A quick 5-question practice will solidify this concept.
+            {profile?.recommendations?.[0]?.reason
+              ? profile.recommendations[0].reason
+              : profile?.weakTopics?.[0]
+                ? `Your ${profile.weakTopics[0].subject} mastery is ${profile.weakTopics[0].percentage}% on this topic. A quick practice quiz will solidify this concept.`
+                : 'Upload PDFs, slides, or notes to unlock personalized AI insights, quizzes, and study plans.'}
           </Text>
 
           <View style={styles.recommendActions}>
             <Pressable
               style={styles.recommendButtonPrimary}
-              onPress={() => router.push('/quiz')}
+              onPress={() => router.push(profile?.weakTopics?.length || profile?.recommendations?.length ? '/quiz' : '/materials')}
             >
               <Target size={15} color="#FFFFFF" />
-              <Text style={styles.recommendButtonPrimaryText}>Start 5-min Quiz</Text>
+              <Text style={styles.recommendButtonPrimaryText}>
+                {profile?.weakTopics?.length || profile?.recommendations?.length ? 'Start Practice Quiz' : 'Upload Materials'}
+              </Text>
             </Pressable>
 
             <Pressable
@@ -225,22 +259,23 @@ export default function Home() {
               <Text style={styles.seeAllText}>See all</Text>
             </Pressable>
           </View>
-          <View style={styles.snapshotRow}>
-            <View style={styles.snapshotItem}>
-              <Text style={styles.snapshotValue}>68%</Text>
-              <Text style={styles.snapshotLabel}>Mathematics</Text>
+          {profile?.subjectMastery && profile.subjectMastery.length > 0 ? (
+            <View style={styles.snapshotRow}>
+              {profile.subjectMastery.slice(0, 3).map((item, idx) => (
+                <View key={item.subject} style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+                  {idx > 0 && <View style={styles.snapshotDivider} />}
+                  <View style={styles.snapshotItem}>
+                    <Text style={styles.snapshotValue}>{item.percentage}%</Text>
+                    <Text style={styles.snapshotLabel} numberOfLines={1}>{item.subject}</Text>
+                  </View>
+                </View>
+              ))}
             </View>
-            <View style={styles.snapshotDivider} />
-            <View style={styles.snapshotItem}>
-              <Text style={styles.snapshotValue}>81%</Text>
-              <Text style={styles.snapshotLabel}>Statistics</Text>
-            </View>
-            <View style={styles.snapshotDivider} />
-            <View style={styles.snapshotItem}>
-              <Text style={styles.snapshotValue}>54%</Text>
-              <Text style={styles.snapshotLabel}>Programming</Text>
-            </View>
-          </View>
+          ) : (
+            <Text style={styles.recommendBody}>
+              Complete a quiz to see your subject performance here.
+            </Text>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
