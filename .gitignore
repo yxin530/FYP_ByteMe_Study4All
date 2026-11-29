@@ -19,3 +19,11 @@ google-services.json
 # iOS/Android directories (if managed Expo project)
 ios/
 android/
+
+# Internal docs
+docs/AGENT_IMPLEMENTATION.md
+docs/ARCHITECTURE.md
+docs/BACKEND_IMPLEMENTATION_PHASES.md
+docs/DEVELOPMENT.md
+docs/IMPLEMENTATION_STATUS.md
+docs/REQUIREMENTS.md
