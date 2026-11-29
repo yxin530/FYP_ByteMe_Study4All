@@ -531,6 +531,14 @@ export default function WhiteboardScreen() {
 
   const acceptProposal = async () => {
     if (!active || !proposal) return;
+    if (isDemo) {
+      setContent(proposedContent);
+      setDirty(false);
+      setProposal(null);
+      setProposedContent('');
+      setError('Proposed edit applied.');
+      return;
+    }
     try {
       const result = await whiteboardApi.acceptEdit(active.id, { title: proposal.title, content: proposedContent, expectedRevision: proposal.expectedRevision, sourceReferences: proposal.sourceReferences.map(({ materialId, materialVersionHash }) => ({ materialId, materialVersionHash })) });
       setProposal(null); setDocument(result.document); setTitle(result.document.title); setContent(result.document.content); setExpectedRevision(result.document.revision); setDirty(false); setAnswerSources([...new Set(result.sourceReferences.map((source) => `${source.title} · ${source.materialVersionHash.slice(0, 10)}`))]);
@@ -1019,11 +1027,25 @@ export default function WhiteboardScreen() {
           {proposal && (
             <View style={styles.proposalBox}>
               <Text style={styles.sectionTitle}>Review proposed changes</Text>
-              <TextInput value={proposedContent} onChangeText={setProposedContent} style={styles.proposalEditor} multiline textAlignVertical="top" />
-              <Text style={styles.muted}>Sources: {proposal.sourceReferences.map((source) => source.title).join(', ')}</Text>
-              <View style={styles.buttonRow}>
-                <Pressable style={styles.secondaryButton} onPress={() => setProposal(null)}><Text style={styles.secondaryText}>Discard</Text></Pressable>
-                <Pressable style={styles.primaryButton} onPress={() => void acceptProposal()}><Check size={16} color="#fff" /><Text style={styles.primaryText}>Accept and apply</Text></Pressable>
+              <TextInput
+                value={proposedContent}
+                onChangeText={setProposedContent}
+                style={styles.proposalEditor}
+                multiline
+                scrollEnabled
+                textAlignVertical="top"
+              />
+              <Text style={styles.muted} numberOfLines={2}>
+                Sources: {[...new Set((proposal.sourceReferences ?? []).map((s) => s.title).filter(Boolean))].join(', ') || 'Selected material'}
+              </Text>
+              <View style={[styles.buttonRow, { justifyContent: 'space-between' }]}>
+                <Pressable style={[styles.secondaryButton, { flex: 1 }]} onPress={() => setProposal(null)}>
+                  <Text style={styles.secondaryText}>Discard</Text>
+                </Pressable>
+                <Pressable style={[styles.primaryButton, { flex: 1 }]} onPress={() => void acceptProposal()}>
+                  <Check size={16} color="#fff" />
+                  <Text style={styles.primaryText}>Accept and apply</Text>
+                </Pressable>
               </View>
             </View>
           )}
@@ -1480,7 +1502,7 @@ const styles = StyleSheet.create({
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 }, chip: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 99, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface, maxWidth: 260 }, chipSelected: { borderColor: theme.colors.blue, backgroundColor: theme.colors.blueLight }, chipText: { color: theme.colors.secondary, fontSize: 11, fontWeight: '600' }, chipTextSelected: { color: theme.colors.blueDark },
   empty: { alignItems: 'center', padding: 24, gap: 8, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: theme.colors.border }, emptyTitle: { fontWeight: '700', color: theme.colors.text, fontSize: 14 }, groupCard: { backgroundColor: theme.colors.surface, borderRadius: 15, borderWidth: 1, borderColor: theme.colors.border, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 5 }, groupOpen: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 }, deleteButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }, groupIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: theme.colors.blueLight, alignItems: 'center', justifyContent: 'center' }, groupName: { fontSize: 14, fontWeight: '700', color: theme.colors.text, marginBottom: 3 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 8 }, smallAction: { flexDirection: 'row', alignItems: 'center', gap: 5, padding: 7 }, actionText: { color: theme.colors.blue, fontWeight: '700', fontSize: 11 }, titleInput: { fontSize: 18, color: theme.colors.text, fontWeight: '700', padding: 0 }, toolbar: { flexDirection: 'row', alignItems: 'center', gap: 7 }, tool: { backgroundColor: theme.colors.bg, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10 }, toolText: { color: theme.colors.secondary, fontSize: 11, fontWeight: '700' }, editor: { minHeight: 230, backgroundColor: theme.colors.bg, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, padding: 12, color: theme.colors.text, fontSize: 15, lineHeight: 23 }, saveRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, historyItem: { paddingVertical: 11, borderTopWidth: 1, borderTopColor: theme.colors.border, gap: 5 }, historyTitle: { fontSize: 13, fontWeight: '700', color: theme.colors.text }, historyContent: { color: theme.colors.secondary, fontSize: 12, lineHeight: 18 },
-  materialPicker: { gap: 8, marginVertical: 2 }, materialEmpty: { color: theme.colors.amber, fontSize: 12, lineHeight: 18, backgroundColor: theme.colors.amberSoft, padding: 10, borderRadius: 9 }, answerBox: { padding: 12, borderRadius: 11, borderWidth: 1, borderColor: theme.colors.violetBorder, backgroundColor: '#FAF8FF', gap: 8 }, answerText: { color: theme.colors.text, fontSize: 13, lineHeight: 20 }, sourceText: { color: theme.colors.violet, fontSize: 10, fontWeight: '600' }, proposalBox: { gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }, proposalEditor: { minHeight: 150, borderWidth: 1, borderColor: theme.colors.violetBorder, borderRadius: 10, padding: 10, color: theme.colors.text, backgroundColor: '#FAF8FF', fontSize: 13, lineHeight: 20 }, buttonRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  materialPicker: { gap: 8, marginVertical: 2 }, materialEmpty: { color: theme.colors.amber, fontSize: 12, lineHeight: 18, backgroundColor: theme.colors.amberSoft, padding: 10, borderRadius: 9 }, answerBox: { padding: 12, borderRadius: 11, borderWidth: 1, borderColor: theme.colors.violetBorder, backgroundColor: '#FAF8FF', gap: 8 }, answerText: { color: theme.colors.text, fontSize: 13, lineHeight: 20 }, sourceText: { color: theme.colors.violet, fontSize: 10, fontWeight: '600' }, proposalBox: { gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.colors.border }, proposalEditor: { minHeight: 120, maxHeight: 240, borderWidth: 1, borderColor: theme.colors.violetBorder, borderRadius: 10, padding: 10, color: theme.colors.text, backgroundColor: '#FAF8FF', fontSize: 13, lineHeight: 20 }, buttonRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
   chatList: { gap: 8, maxHeight: 260 }, chatBubble: { backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 14, padding: 12, alignSelf: 'flex-start', maxWidth: '88%' }, myBubble: { backgroundColor: theme.colors.blueLight, borderWidth: 1, borderColor: theme.colors.blueBorder, alignSelf: 'flex-end' }, chatMeta: { color: theme.colors.secondary, fontSize: 10, fontWeight: '600', marginBottom: 4 }, chatText: { color: theme.colors.text, fontSize: 14, lineHeight: 20 }, chatInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, sendButton: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.blue },
   conflictBox: { backgroundColor: theme.colors.amberSoft, borderWidth: 1, borderColor: theme.colors.amberBorder, borderRadius: 12, padding: 12, gap: 8 }, conflictTitle: { fontWeight: '700', color: theme.colors.amber, fontSize: 13 },
   floatingWrap: { position: 'absolute', right: 18, bottom: 24, alignItems: 'flex-end', zIndex: 50 },

@@ -9,7 +9,26 @@ import { generateQuiz } from './quizSkill.js';
 function cfg() { if (!env.supabaseUrl || !env.supabaseAnonKey) throw new ApiError(503, 'DATABASE_NOT_CONFIGURED', 'Supabase database is not configured.'); }
 async function db<T>(path: string, token: string, init: RequestInit = {}): Promise<T> { cfg(); let r: Response; try { r = await fetch(`${env.supabaseUrl!.replace(/\/$/, '')}${path}`, { ...init, headers: { apikey: env.supabaseAnonKey!, authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(init.headers ?? {}) } }); } catch { throw new ApiError(503, 'DATABASE_UNAVAILABLE', 'Supabase database service is unavailable.'); } const b = await r.json().catch(() => null); if (!r.ok) throw new ApiError(r.status === 404 ? 404 : 502, 'DATABASE_REQUEST_FAILED', b?.message || b?.error || 'Study feature operation failed.', b); return b as T; }
 export async function saveProfile(input: any, user: AuthenticatedUser, token: string) { const rows = await db<any[]>('/rest/v1/study_profiles', token, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify({ user_id: user.id, display_name: input.displayName, learning_subjects: input.learningSubjects, teaching_subjects: input.teachingSubjects, availability: input.availability, discoverable: input.discoverable }) }); return rows[0]; }
-export async function findMatch(subject: string, user: AuthenticatedUser, token: string) { const profiles = await db<any[]>(`/rest/v1/study_profiles?discoverable=eq.true&user_id=neq.${encodeURIComponent(user.id)}&select=*`, token); const candidate = profiles.find((p) => (p.teaching_subjects ?? []).includes(subject) || (p.learning_subjects ?? []).includes(subject)); if (!candidate) throw new ApiError(404, 'NO_STUDY_MATCH', 'No consented study partner is currently available for this subject.'); const rows = await db<any[]>('/rest/v1/study_matches', token, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify({ id: crypto.randomUUID(), requester_id: user.id, candidate_id: candidate.user_id, subject }) }); return { match: rows[0], partner: { userId: candidate.user_id, displayName: candidate.display_name, subject } }; }
+export async function findMatch(subject: string, user: AuthenticatedUser, token: string) {
+  const [myProfiles, profiles] = await Promise.all([
+    db<any[]>(`/rest/v1/study_profiles?user_id=eq.${encodeURIComponent(user.id)}&select=*&limit=1`, token),
+    db<any[]>(`/rest/v1/study_profiles?discoverable=eq.true&user_id=neq.${encodeURIComponent(user.id)}&select=*`, token),
+  ]);
+  const myAvailability: string[] = myProfiles[0]?.availability ?? [];
+  const subjectLower = subject.toLowerCase();
+  const subjectMatches = profiles.filter((p) =>
+    [...(p.teaching_subjects ?? []), ...(p.learning_subjects ?? [])].some((s: string) =>
+      String(s).toLowerCase().includes(subjectLower),
+    ),
+  );
+  const candidate =
+    subjectMatches.find((p) =>
+      (p.availability ?? []).some((slot: string) => myAvailability.includes(slot)),
+    ) ?? subjectMatches[0];
+  if (!candidate) throw new ApiError(404, 'NO_STUDY_MATCH', 'No consented study partner is currently available for this subject.');
+  const rows = await db<any[]>('/rest/v1/study_matches', token, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify({ id: crypto.randomUUID(), requester_id: user.id, candidate_id: candidate.user_id, subject }) });
+  return { match: rows[0], partner: { userId: candidate.user_id, displayName: candidate.display_name, subject } };
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function resolveStudyMemberIds(identifiers: string[], currentUserId: string, token: string): Promise<string[]> {

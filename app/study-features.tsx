@@ -58,6 +58,7 @@ export default function StudyFeaturesScreen() {
   const [profile, setProfile] = useState<LearningProfile | null>(null);
   const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Study Rescue state
   const [examDate, setExamDate] = useState('2026-12-10');
@@ -70,9 +71,13 @@ export default function StudyFeaturesScreen() {
   const [questResult, setQuestResult] = useState<any>(null);
 
   // Study Groups & Match state
-  const [displayName, setDisplayName] = useState(user?.name || 'Aina Rahman');
+  const [displayName, setDisplayName] = useState(user?.name || 'Student');
   const [discoverable, setDiscoverable] = useState(true);
   const [matchSubject, setMatchSubject] = useState('Mathematics');
+  const [difficultTopics, setDifficultTopics] = useState('');
+  const [teachingSubjectsText, setTeachingSubjectsText] = useState('');
+  const [studyPreferences, setStudyPreferences] = useState<string[]>(['Quiz practice']);
+  const [availabilitySlots, setAvailabilitySlots] = useState<string[]>(['Weekday Evenings']);
   const [matches, setMatches] = useState<any[]>([]);
   const [groupName, setGroupName] = useState('Math Exam Prep');
   const [activeGroup, setActiveGroup] = useState<{ id: string; name: string; subject: string } | null>(
@@ -116,8 +121,17 @@ export default function StudyFeaturesScreen() {
   };
 
   const handleGenerateRescue = async () => {
+    setErrorMsg(null);
     if (selectedMaterialIds.length === 0) {
-      Alert.alert('Select material', 'Please select at least one ready material.');
+      const msg = 'Please select at least one ready material first.';
+      setErrorMsg(msg);
+      Alert.alert('Select material', msg);
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(examDate.trim())) {
+      const msg = 'Exam date must be in YYYY-MM-DD format (e.g. 2026-12-10).';
+      setErrorMsg(msg);
+      Alert.alert('Invalid date', msg);
       return;
     }
     setLoading(true);
@@ -159,21 +173,26 @@ export default function StudyFeaturesScreen() {
         return;
       }
       const res = await studyApi.rescue({
-        examDate,
+        examDate: examDate.trim(),
         subjects: [{ subject: rescueSubject.trim() || 'General', materialIds: selectedMaterialIds }],
         availableMinutes: Number(availableMinutes) || 60,
       });
       setRescuePlan(res);
     } catch (e: any) {
-      Alert.alert('Rescue plan error', e?.message ?? 'Could not generate rescue plan.');
+      const msg = e?.message ?? 'Could not generate rescue plan.';
+      setErrorMsg(msg);
+      Alert.alert('Rescue plan error', msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleGenerateQuest = async () => {
+    setErrorMsg(null);
     if (selectedMaterialIds.length === 0) {
-      Alert.alert('Select material', 'Please select at least one ready material.');
+      const msg = 'Please select at least one ready material first.';
+      setErrorMsg(msg);
+      Alert.alert('Select material', msg);
       return;
     }
     setLoading(true);
@@ -201,51 +220,103 @@ export default function StudyFeaturesScreen() {
       });
       setQuestResult(res);
     } catch (e: any) {
-      Alert.alert('Quest error', e?.message ?? 'Could not generate learning quest.');
+      const msg = e?.message ?? 'Could not generate learning quest.';
+      setErrorMsg(msg);
+      Alert.alert('Quest error', msg);
     } finally {
       setLoading(false);
     }
   };
 
+  const toggleChip = (list: string[], setList: (v: string[]) => void, item: string) => {
+    setList(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  };
+
   const handleFindMatches = async () => {
+    setErrorMsg(null);
+    if (!matchSubject.trim()) {
+      const msg = 'Please enter a subject you want to study.';
+      setErrorMsg(msg);
+      Alert.alert('Subject required', msg);
+      return;
+    }
+    if (availabilitySlots.length === 0) {
+      const msg = 'Please select at least one time when you are available.';
+      setErrorMsg(msg);
+      Alert.alert('Availability required', msg);
+      return;
+    }
     setLoading(true);
     try {
+      const learningList = [
+        matchSubject.trim(),
+        ...difficultTopics.split(',').map((t) => t.trim()).filter(Boolean),
+      ];
+      const teachingList = [
+        ...teachingSubjectsText.split(',').map((t) => t.trim()).filter(Boolean),
+        ...studyPreferences.map((p) => `Pref: ${p}`),
+      ];
+
       if (isDemo) {
         const demoMatches = [
-          { user_id: 'peer-1', display_name: 'Farah Aziz', learning_subjects: [matchSubject || 'Mathematics'], availability: ['Evenings'] },
-          { user_id: 'peer-2', display_name: 'Daniel Lim', learning_subjects: [matchSubject || 'Mathematics', 'Programming'], availability: ['Weekends'] },
+          {
+            user_id: 'peer-1',
+            display_name: 'Farah Aziz',
+            learning_subjects: learningList,
+            availability: availabilitySlots,
+          },
+          {
+            user_id: 'peer-2',
+            display_name: 'Daniel Lim',
+            learning_subjects: [matchSubject.trim()],
+            availability: availabilitySlots,
+          },
         ];
         setMatches(demoMatches);
         setActiveGroup({
           id: `demo-group-${Date.now()}`,
-          name: `${matchSubject || 'Mathematics'} Study Group`,
-          subject: matchSubject || 'Mathematics',
+          name: `${matchSubject.trim()} Study Group`,
+          subject: matchSubject.trim(),
         });
         return;
       }
       await studyApi.saveProfile({
         displayName: displayName.trim() || 'Student',
-        learningSubjects: [matchSubject.trim() || 'Mathematics'],
-        teachingSubjects: [],
-        availability: ['Evenings'],
+        learningSubjects: learningList,
+        teachingSubjects: teachingList,
+        availability: availabilitySlots,
         discoverable,
       });
-      const res: any = await studyApi.findMatch(matchSubject.trim() || 'Mathematics');
-      const found = res?.matches ?? [];
+      const res: any = await studyApi.findMatch(matchSubject.trim());
+      const found = res?.matches
+        ? res.matches
+        : res?.partner
+          ? [
+              {
+                user_id: res.partner.userId,
+                display_name: res.partner.displayName,
+                learning_subjects: [res.partner.subject],
+                availability: availabilitySlots,
+              },
+            ]
+          : [];
       setMatches(found);
       if (found.length > 0) {
         const memberIds = found.map((m: any) => m.user_id).filter(Boolean);
         const grpRes: any = await studyApi.createGroup({
-          name: `${matchSubject.trim() || 'Study'} Match Group`,
-          subject: matchSubject.trim() || 'Mathematics',
+          name: `${matchSubject.trim()} Match Group`,
+          subject: matchSubject.trim(),
           memberIds,
         });
-        if (grpRes?.group) {
-          setActiveGroup(grpRes.group);
+        const createdGroup = grpRes?.group ?? grpRes;
+        if (createdGroup?.id) {
+          setActiveGroup(createdGroup);
         }
       }
     } catch (e: any) {
-      Alert.alert('Match error', e?.message ?? 'Could not find study matches.');
+      const msg = e?.message ?? 'Could not find study matches.';
+      setErrorMsg(msg);
+      Alert.alert('Match error', msg);
     } finally {
       setLoading(false);
     }
@@ -382,9 +453,15 @@ export default function StudyFeaturesScreen() {
               )}
             </Pressable>
 
+            {errorMsg && section === 'rescue' ? (
+              <Text style={{ fontSize: 13, color: '#DC2626', marginTop: 10 }}>{errorMsg}</Text>
+            ) : null}
+
             {rescuePlan && (
               <View style={s.resultBox}>
-                <Text style={s.resultTitle}>Your Rescue Plan ({rescuePlan.availableMinutes ?? availableMinutes} mins)</Text>
+                <Text style={s.resultTitle}>
+                  Your Rescue Plan ({rescuePlan.availableMinutes ?? rescuePlan.available_minutes ?? availableMinutes} mins)
+                </Text>
                 {(rescuePlan.assumptions ?? []).map((a: string, idx: number) => (
                   <Text key={`a-${idx}`} style={s.matSub}>{a}</Text>
                 ))}
@@ -396,6 +473,11 @@ export default function StudyFeaturesScreen() {
                     {t.detail ? <Text style={s.matSub}>{t.detail}</Text> : null}
                   </View>
                 ))}
+                {!rescuePlan.tasks?.length && rescuePlan.plan?.content ? (
+                  <Text style={[s.resultItem, { marginTop: 6, lineHeight: 20 }]}>
+                    {rescuePlan.plan.content}
+                  </Text>
+                ) : null}
               </View>
             )}
           </View>
@@ -417,6 +499,10 @@ export default function StudyFeaturesScreen() {
               )}
             </Pressable>
 
+            {errorMsg && section === 'quest' ? (
+              <Text style={{ fontSize: 13, color: '#DC2626', marginTop: 10 }}>{errorMsg}</Text>
+            ) : null}
+
             {questResult && (
               <View style={s.resultBox}>
                 <Text style={s.resultTitle}>{questResult.title || 'Active Quest'}</Text>
@@ -431,6 +517,11 @@ export default function StudyFeaturesScreen() {
                     {m}
                   </Text>
                 ))}
+                {!questResult.milestones?.length && questResult.description ? (
+                  <Text style={[s.resultItem, { marginTop: 6, lineHeight: 20 }]}>
+                    {questResult.description}
+                  </Text>
+                ) : null}
               </View>
             )}
           </View>
@@ -441,17 +532,90 @@ export default function StudyFeaturesScreen() {
             <View style={s.card}>
               <Text style={s.cardTitle}>Peer Matching</Text>
               <Text style={s.label}>Display Name</Text>
-              <TextInput style={s.input} value={displayName} onChangeText={setDisplayName} />
-              <Text style={s.label}>Subject</Text>
-              <TextInput style={s.input} value={matchSubject} onChangeText={setMatchSubject} />
+              <TextInput style={s.input} value={displayName} onChangeText={setDisplayName} placeholder="Your name" placeholderTextColor={theme.colors.muted} />
+              <Text style={s.label}>Subject You Want to Study</Text>
+              <TextInput style={s.input} value={matchSubject} onChangeText={setMatchSubject} placeholder="e.g. Mathematics, Computer Science" placeholderTextColor={theme.colors.muted} />
+              <Text style={s.label}>Topics You Find Difficult (comma-separated)</Text>
+              <TextInput
+                style={s.input}
+                value={difficultTopics}
+                onChangeText={setDifficultTopics}
+                placeholder="e.g. Quadratic equations, Recursion"
+                placeholderTextColor={theme.colors.muted}
+              />
+              <Text style={s.label}>Topics You Can Help With (optional)</Text>
+              <TextInput
+                style={s.input}
+                value={teachingSubjectsText}
+                onChangeText={setTeachingSubjectsText}
+                placeholder="e.g. Linear algebra, Python basics"
+                placeholderTextColor={theme.colors.muted}
+              />
+
+              <Text style={s.label}>Study Preferences</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                {['Quiz practice', 'Active discussion', 'Quiet co-study', 'Note sharing'].map((pref) => {
+                  const active = studyPreferences.includes(pref);
+                  return (
+                    <Pressable
+                      key={pref}
+                      onPress={() => toggleChip(studyPreferences, setStudyPreferences, pref)}
+                      style={[
+                        { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
+                        active
+                          ? { backgroundColor: theme.colors.blueLight, borderColor: theme.colors.blue }
+                          : { backgroundColor: theme.colors.bg, borderColor: theme.colors.border },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: active ? theme.colors.blue : theme.colors.secondary }}>
+                        {pref}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={s.label}>When Are You Available?</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                {['Weekday Mornings', 'Weekday Afternoons', 'Weekday Evenings', 'Weekends'].map((slot) => {
+                  const active = availabilitySlots.includes(slot);
+                  return (
+                    <Pressable
+                      key={slot}
+                      onPress={() => toggleChip(availabilitySlots, setAvailabilitySlots, slot)}
+                      style={[
+                        { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
+                        active
+                          ? { backgroundColor: theme.colors.violetSoft, borderColor: theme.colors.violet }
+                          : { backgroundColor: theme.colors.bg, borderColor: theme.colors.border },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: active ? theme.colors.violet : theme.colors.secondary }}>
+                        {slot}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               <View style={s.switchRow}>
                 <Text style={s.label}>Discoverable for matching</Text>
                 <Switch value={discoverable} onValueChange={setDiscoverable} />
               </View>
               <Pressable style={s.primaryBtn} onPress={handleFindMatches} disabled={loading}>
-                <Users size={16} color="#FFFFFF" />
-                <Text style={s.primaryBtnText}>Find Study Peers</Text>
+                {loading ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <>
+                    <Users size={16} color="#FFFFFF" />
+                    <Text style={s.primaryBtnText}>Find Study Peers</Text>
+                  </>
+                )}
               </Pressable>
+
+              {errorMsg && section === 'groups' ? (
+                <Text style={{ fontSize: 13, color: '#DC2626', marginTop: 10 }}>{errorMsg}</Text>
+              ) : null}
 
               {matches.map((m, idx) => (
                 <View key={m.user_id || idx} style={s.matchItem}>
