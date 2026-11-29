@@ -12,6 +12,7 @@ The project is aligned with **Sustainable Development Goal 4 (SDG 4): Quality Ed
 - [Main Features](#main-features)
 - [Technology Stack](#technology-stack)
 - [Project Structure](#project-structure)
+- [Database Schema](#database-schema)
 - [Getting Started](#getting-started)
 - [Source-Grounded Learning](#source-grounded-learning)
 - [Documentation](#documentation)
@@ -82,12 +83,76 @@ flowchart TD
 ## Project Structure
 
 ```text
-app/       Mobile screens and navigation
-lib/       Shared mobile utilities and API helpers
-server/    Backend API and agent services
-test/      Mobile client unit tests
-docs/      Requirements, architecture, development, and user documentation
+FYP_ByteMe_Study4All/
+├── app/                         # Expo Router mobile screens & navigation
+│   ├── (auth)/                  # Login, registration, and password reset screens
+│   ├── (tabs)/                  # Main bottom tabs (Home, Plan, Chat/Whiteboard, Progress, Profile)
+│   ├── learn.tsx                # Audio Lesson Studio (transcript review & playback)
+│   ├── materials.tsx            # Material library, file/camera/gallery upload & details
+│   ├── notifications.tsx        # Reminder preferences & scheduled notifications
+│   ├── quiz.tsx                 # Adaptive Practice Quiz & Answer Review
+│   └── study-features.tsx       # Study Hub (Study Rescue, Quests, Peer Matching)
+├── lib/                         # Shared mobile client utilities
+│   ├── api.ts                   # Typed backend API client
+│   ├── authContext.tsx          # Auth state & session lifecycle provider
+│   ├── notifications.ts         # Expo push notification registration
+│   ├── sessionStore.ts          # SecureStore / localStorage session persistence
+│   └── theme.ts                 # Shared colors, radii, and shadows
+├── server/                      # Node.js / Express backend API & AI services
+│   ├── sql/                     # Supabase PostgreSQL schema & RLS migration files
+│   ├── scripts/                 # Endpoint & Supabase flow verification scripts
+│   ├── src/
+│   │   ├── config/              # Environment & provider configuration
+│   │   ├── errors/              # Structured API error types
+│   │   ├── logging/             # Request/audit logging
+│   │   ├── middleware/          # Auth, rate-limiting, validation, and error handling
+│   │   ├── routes/              # REST API routes (featureRoutes.ts)
+│   │   ├── schemas/             # Zod request/response schemas
+│   │   ├── security/            # JWT verification & audit logging
+│   │   ├── services/            # Material extraction, retrieval, LLM, quiz, audio, study & whiteboard services
+│   │   └── types/               # Shared backend TypeScript types
+│   └── test/                    # Backend unit & integration tests
+├── test/                        # Mobile client unit tests
+└── docs/                        # Architecture, requirements, user manual & agent contracts
 ```
+
+## Database Schema
+
+AI Study4All uses **Supabase PostgreSQL** with **Row-Level Security (RLS)** enforced across user-owned and group-scoped tables. All schema migrations live in [`server/sql/`](server/sql/).
+
+```mermaid
+erDiagram
+    AUTH_USERS ||--o{ MATERIALS : uploads
+    AUTH_USERS ||--o{ QUIZ_SESSIONS : takes
+    QUIZ_SESSIONS ||--|{ QUIZ_QUESTIONS : contains
+    QUIZ_QUESTIONS ||--o| QUIZ_ANSWERS : records
+    AUTH_USERS ||--o| LEARNING_PROFILES : owns
+    AUTH_USERS ||--o{ AUDIO_TRANSCRIPTS : creates
+    AUDIO_TRANSCRIPTS ||--o{ AUDIO_GENERATIONS : produces
+    AUTH_USERS ||--o| STUDY_PROFILES : publishes
+    AUTH_USERS ||--o{ STUDY_RESCUE_PLANS : generates
+    AUTH_USERS ||--o{ LEARNING_QUESTS : generates
+    STUDY_GROUPS ||--|{ STUDY_GROUP_MEMBERS : has
+    STUDY_GROUPS ||--o{ STUDY_GROUP_MESSAGES : contains
+    STUDY_GROUPS ||--o{ STUDY_GROUP_MATERIALS : shares
+    WHITEBOARD_GROUPS ||--|{ WHITEBOARD_GROUP_MEMBERS : has
+    WHITEBOARD_GROUPS ||--|| WHITEBOARD_DOCUMENTS : holds
+    WHITEBOARD_DOCUMENTS ||--o{ WHITEBOARD_REVISIONS : tracks
+    WHITEBOARD_GROUPS ||--o{ WHITEBOARD_MESSAGES : contains
+    AUTH_USERS ||--o| NOTIFICATION_PREFERENCES : configures
+    AUTH_USERS ||--o{ DEVICE_TOKENS : registers
+    AUTH_USERS ||--o{ STUDY_REMINDERS : schedules
+```
+
+| Domain | Tables | SQL Migration |
+| :--- | :--- | :--- |
+| **Materials** | `materials` | [`phase3_materials.sql`](server/sql/phase3_materials.sql) |
+| **Quizzes** | `quiz_sessions`, `quiz_questions`, `quiz_answers` | [`phase5_quizzes.sql`](server/sql/phase5_quizzes.sql) |
+| **Learning Analytics** | `learning_profiles` | [`phase6_learning_profiles.sql`](server/sql/phase6_learning_profiles.sql) |
+| **Audio Lessons** | `audio_transcripts`, `audio_generations` | [`phase7_audio_transcripts.sql`](server/sql/phase7_audio_transcripts.sql) |
+| **Study Hub & Matching** | `study_profiles`, `study_groups`, `study_group_members`, `study_group_messages`, `study_group_materials`, `study_matches`, `study_rescue_plans`, `learning_quests` | [`phase9_study_features.sql`](server/sql/phase9_study_features.sql) |
+| **Notifications** | `notification_preferences`, `device_tokens`, `study_reminders` | [`phase10_notifications.sql`](server/sql/phase10_notifications.sql) |
+| **Collaborative Whiteboard** | `whiteboard_groups`, `whiteboard_group_members`, `whiteboard_messages`, `whiteboard_documents`, `whiteboard_revisions` | [`phase13_whiteboard.sql`](server/sql/phase13_whiteboard.sql) |
 
 ## Getting Started
 
