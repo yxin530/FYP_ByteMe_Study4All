@@ -3,6 +3,7 @@ import { BookOpen, Bot, Check, ChevronLeft, Clock3, MessageCircle, PanelLeft, Pa
 import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as FileSystem from 'expo-file-system';
 import { theme } from '@/lib/theme';
 import { materialsApi, studyApi, tutorApi, whiteboardApi, type MaterialItem, type WhiteboardDocument, type WhiteboardGroup, type WhiteboardMessage } from '@/lib/api';
 import { useAuth } from '@/lib/authContext';
@@ -34,7 +35,6 @@ async function loadPersistedAiSessions(userId?: string): Promise<AiSessionItem[]
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
       raw = window.localStorage.getItem(key);
     } else {
-      const FileSystem = await import('expo-file-system');
       const file = new FileSystem.File(FileSystem.Paths.document, `${key}.json`);
       if (file.exists) {
         raw = await file.text();
@@ -61,7 +61,6 @@ async function savePersistedAiSessions(userId: string | undefined, sessions: AiS
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(key, serialized);
     } else {
-      const FileSystem = await import('expo-file-system');
       const file = new FileSystem.File(FileSystem.Paths.document, `${key}.json`);
       file.write(serialized);
     }
@@ -115,6 +114,7 @@ export default function WhiteboardScreen() {
   const [showHistory, setShowHistory] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showAddMember, setShowAddMember] = useState(false);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newMemberId, setNewMemberId] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeStudyGroup, setActiveStudyGroup] = useState<StudyGroup | null>(null);
@@ -317,10 +317,24 @@ export default function WhiteboardScreen() {
 
   const createGroup = async () => {
     if (!groupName.trim()) { Alert.alert('Group name required', 'Add a name for this shared workspace.'); return; }
+    if (isDemo) {
+      const demoGroup: WhiteboardGroup = {
+        id: `demo-wb-${Date.now()}`,
+        name: groupName.trim(),
+        created_by: user?.id || 'demo-student-user',
+        created_at: new Date().toISOString(),
+      };
+      setGroupName(''); setMemberIdsText(''); setStudyGroupId('');
+      setShowCreateGroup(false); setDrawerOpen(false); setActiveStudyGroup(null);
+      setGroups((current) => [demoGroup, ...current]);
+      openGroup(demoGroup);
+      return;
+    }
     const memberIds = memberIdsText.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
     try {
       const result = await whiteboardApi.createGroup({ name: groupName.trim(), memberIds, ...(studyGroupId ? { studyGroupId } : {}) });
       setGroupName(''); setMemberIdsText(''); setStudyGroupId('');
+      setShowCreateGroup(false); setDrawerOpen(false); setActiveStudyGroup(null);
       setGroups((current) => [result.group, ...current]);
       openGroup(result.group);
     } catch (e: any) { Alert.alert('Could not create group', e?.message ?? 'Please check the member IDs and try again.'); }
@@ -582,7 +596,19 @@ export default function WhiteboardScreen() {
               ))
             )}
 
-            <Text style={styles.drawerSection}>COLLABORATIVE WHITEBOARDS</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, marginBottom: 6 }}>
+              <Text style={[styles.drawerSection, { marginTop: 0, marginBottom: 0 }]}>COLLABORATIVE WHITEBOARDS</Text>
+              <Pressable
+                onPress={() => {
+                  setDrawerOpen(false);
+                  setShowCreateGroup(true);
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: theme.colors.blueLight }}
+              >
+                <Plus size={14} color={theme.colors.blue} />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.blue }}>New</Text>
+              </Pressable>
+            </View>
             {groups.length === 0 ? (
               <Text style={styles.muted}>No whiteboards yet.</Text>
             ) : (
@@ -1104,6 +1130,11 @@ export default function WhiteboardScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
       {/* Top LLM-style Header */}
       <View style={styles.llmHeader}>
         <Pressable
@@ -1144,8 +1175,8 @@ export default function WhiteboardScreen() {
             <View style={styles.promptGrid}>
               {[
                 'Summarize my uploaded notes',
-                'Explain the discriminant formula',
-                'Quiz me on quadratic equations',
+                'Explain the key concepts simply',
+                'Create practice questions from my notes',
               ].map((prompt) => (
                 <Pressable
                   key={prompt}
@@ -1220,6 +1251,7 @@ export default function WhiteboardScreen() {
       </View>
 
       {/* Top-Left Drawer Modal for Group Chats & Whiteboards */}
+      </KeyboardAvoidingView>
       <Modal
         visible={drawerOpen}
         transparent
@@ -1280,7 +1312,19 @@ export default function WhiteboardScreen() {
                 ))
               )}
 
-              <Text style={styles.drawerSection}>COLLABORATIVE WHITEBOARDS</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, marginBottom: 6 }}>
+              <Text style={[styles.drawerSection, { marginTop: 0, marginBottom: 0 }]}>COLLABORATIVE WHITEBOARDS</Text>
+              <Pressable
+                onPress={() => {
+                  setDrawerOpen(false);
+                  setShowCreateGroup(true);
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: theme.colors.blueLight }}
+              >
+                <Plus size={14} color={theme.colors.blue} />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.blue }}>New</Text>
+              </Pressable>
+            </View>
               {groups.length === 0 ? (
                 <Text style={styles.muted}>No whiteboards yet.</Text>
               ) : (
@@ -1304,6 +1348,57 @@ export default function WhiteboardScreen() {
             </ScrollView>
           </View>
           <Pressable style={{ flex: 1 }} onPress={() => setDrawerOpen(false)} />
+        </View>
+      </Modal>
+
+      {/* Create Whiteboard Modal */}
+      <Modal
+        visible={showCreateGroup}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCreateGroup(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 20 }}>
+          <View style={[styles.card, { marginBottom: 0 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <Text style={styles.sectionTitle}>Create Whiteboard Group</Text>
+              <Pressable onPress={() => setShowCreateGroup(false)} hitSlop={8}>
+                <X size={20} color={theme.colors.secondary} />
+              </Pressable>
+            </View>
+            <Text style={[styles.muted, { marginBottom: 10 }]}>
+              Create a shared notes workspace with optional collaborator user IDs (comma-separated).
+            </Text>
+            <TextInput
+              value={groupName}
+              onChangeText={setGroupName}
+              style={styles.input}
+              placeholder="Whiteboard group name"
+              placeholderTextColor={theme.colors.muted}
+            />
+            <TextInput
+              value={memberIdsText}
+              onChangeText={setMemberIdsText}
+              style={styles.input}
+              placeholder="Member user IDs (optional, comma-separated)"
+              placeholderTextColor={theme.colors.muted}
+              autoCapitalize="none"
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <Pressable
+                style={[styles.secondaryButton, { flex: 1, alignItems: 'center', justifyContent: 'center' }]}
+                onPress={() => setShowCreateGroup(false)}
+              >
+                <Text style={styles.secondaryText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryButton, { flex: 1, alignItems: 'center', justifyContent: 'center' }]}
+                onPress={() => void createGroup()}
+              >
+                <Text style={styles.primaryText}>Create</Text>
+              </Pressable>
+            </View>
+          </View>
         </View>
       </Modal>
     </SafeAreaView>
