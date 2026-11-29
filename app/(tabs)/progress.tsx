@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -7,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Polyline } from 'react-native-svg';
 import {
   BarChart3,
   BookOpen,
@@ -22,22 +24,48 @@ import {
   Sparkles,
   Target,
   Timer,
+  X,
 } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { theme } from '@/lib/theme';
-import { profileApi, type LearningProfile } from '@/lib/api';
+import { profileApi, quizApi, type LearningProfile, type QuizReviewResponse } from '@/lib/api';
 
-type Screen = 'overview' | 'empty' | 'subject' | 'weak';
+type Screen = 'overview' | 'empty' | 'subject' | 'weak' | 'quizReview';
 
 export default function Progress() {
   const [screen, setScreen] = useState<Screen>('overview');
   const [selectedSubject, setSelectedSubject] = useState('Mathematics');
   const [range, setRange] = useState('Month');
   const [profile, setProfile] = useState<LearningProfile | null>(null);
+  const [quizReview, setQuizReview] = useState<QuizReviewResponse | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
 
   useEffect(() => {
     profileApi.get().then(setProfile).catch(() => setProfile(null));
   }, []);
+
+  const openQuizReview = async (quizId: string) => {
+    setReviewLoading(true);
+    setScreen('quizReview');
+    try {
+      const data = await quizApi.review(quizId);
+      setQuizReview(data);
+    } catch {
+      setQuizReview(null);
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  if (screen === 'quizReview') {
+    return (
+      <QuizHistoryReview
+        review={quizReview}
+        loading={reviewLoading}
+        back={() => setScreen('overview')}
+      />
+    );
+  }
 
   if (screen === 'weak') {
     return <WeakTopics back={() => setScreen('overview')} profile={profile} />;
@@ -82,7 +110,7 @@ export default function Progress() {
               key={value}
               onPress={() => {
                 setRange(value);
-                setScreen(value === 'All time' ? 'empty' : 'overview');
+                setScreen('overview');
               }}
               style={[s.tab, range === value && s.tabActive]}
             >
@@ -102,7 +130,9 @@ export default function Progress() {
               setScreen('subject');
             }}
             openWeak={() => setScreen('weak')}
+            openQuizReview={openQuizReview}
             profile={profile}
+            range={range}
           />
         )}
       </ScrollView>
@@ -113,17 +143,29 @@ export default function Progress() {
 function Overview({
   openSubject,
   openWeak,
+  openQuizReview,
   profile,
+  range,
 }: {
   openSubject: (subject: string) => void;
   openWeak: () => void;
+  openQuizReview: (quizId: string) => void;
   profile: LearningProfile | null;
+  range: string;
 }) {
   const streakDays = profile?.streakDays ?? 0;
   const avgQuizScore = profile?.overallMastery ?? (profile?.progress.length ? Math.round(profile.progress.reduce((sum, item) => sum + item.percentage, 0) / profile.progress.length) : 0);
   const totalQuizzes = profile?.totalQuizzes ?? profile?.evidenceReferences?.length ?? 0;
 
-  const chartQuizzes = [...(profile?.recentQuizzes ?? [])].reverse();
+  const nowMs = Date.now();
+  const filteredQuizzes = (profile?.recentQuizzes ?? []).filter((q) => {
+    if (range === 'All time' || !q.createdAt) return true;
+    const ageMs = nowMs - new Date(q.createdAt).getTime();
+    if (range === 'Week') return ageMs <= 7 * 86400 * 1000;
+    if (range === 'Month') return ageMs <= 30 * 86400 * 1000;
+    return true;
+  });
+  const chartQuizzes = [...filteredQuizzes].reverse();
   const hasChartData = chartQuizzes.length > 0;
   const trendDiff =
     chartQuizzes.length >= 2
@@ -221,7 +263,29 @@ function Overview({
                 <View style={s.gridLine} />
                 <View style={s.gridLine} />
               </View>
-              <View style={s.chartLine} />
+              {chartQuizzes.length >= 2 && (
+                <Svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  style={StyleSheet.absoluteFill}
+                >
+                  <Polyline
+                    points={chartQuizzes
+                      .map((q, i) => {
+                        const x = (i / (chartQuizzes.length - 1)) * 80 + 10;
+                        const bottom = Math.min(88, Math.max(12, q.percentage * 0.82));
+                        const y = 100 - bottom;
+                        return `${x},${y}`;
+                      })
+                      .join(' ')}
+                    fill="none"
+                    stroke={theme.colors.blue}
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              )}
               {chartQuizzes.map((q, i) => {
                 const score = q.percentage;
                 const leftPercent =
@@ -234,7 +298,7 @@ function Overview({
                     key={q.quizId || i}
                     style={[
                       s.chartPointWrapper,
-                      { left: `${leftPercent}%`, bottom: `${bottomPercent}%` },
+                      { left: `${leftPercent}%`, bottom: `${bottomPercent}%`, marginLeft: -18, marginBottom: -6 },
                     ]}
                   >
                     <View style={s.pointBadge}>
@@ -333,7 +397,163 @@ function Overview({
           </Pressable>
         );
       })}
+
+      {/* Recent Quiz History (tap to review questions & answers) */}
+      {(profile?.recentQuizzes?.length ?? 0) > 0 && (
+        <>
+          <Text style={s.sectionTitle}>Recent Quiz History</Text>
+          {profile!.recentQuizzes!.map((q) => (
+            <Pressable
+              key={q.quizId}
+              style={s.subjectRow}
+              onPress={() => openQuizReview(q.quizId)}
+            >
+              <View style={[s.subjectIconWrap, { backgroundColor: theme.colors.blueLight }]}>
+                <Target size={20} color={theme.colors.blue} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={s.subjectHeader}>
+                  <Text style={s.subjectName} numberOfLines={1}>{q.topic || q.subject}</Text>
+                  <Text
+                    style={{
+                      color: q.percentage >= 80 ? theme.colors.green : q.percentage >= 60 ? theme.colors.amber : '#DC2626',
+                      fontWeight: '800',
+                      fontSize: 14,
+                    }}
+                  >
+                    {q.score}/{q.total} ({q.percentage}%)
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 12, color: theme.colors.secondary, marginTop: 2 }}>
+                  {q.subject} · Tap to review questions & answers
+                </Text>
+              </View>
+              <ChevronRight size={18} color={theme.colors.secondary} />
+            </Pressable>
+          ))}
+        </>
+      )}
     </>
+  );
+}
+
+function QuizHistoryReview({
+  review,
+  loading,
+  back,
+}: {
+  review: QuizReviewResponse | null;
+  loading: boolean;
+  back: () => void;
+}) {
+  return (
+    <SafeAreaView style={s.safe} edges={['top']}>
+      <View style={s.header}>
+        <Pressable onPress={back} style={s.headerBtn}>
+          <ChevronLeft size={24} color={theme.colors.text} />
+        </Pressable>
+        <Text style={s.headerTitle}>Quiz Review</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <ScrollView contentContainerStyle={s.content}>
+        {loading ? (
+          <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={theme.colors.blue} />
+          </View>
+        ) : !review ? (
+          <Text style={s.emptyBody}>Unable to load this quiz review.</Text>
+        ) : (
+          <>
+            <View style={[s.mastery, { marginBottom: 20 }]}>
+              <View style={s.masteryRing}>
+                <Text style={s.masteryText}>{review.percentage}%</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.masterySub}>{review.subject}</Text>
+                <Text style={s.masteryTitle}>{review.topic}</Text>
+                <Text style={s.green}>
+                  {review.score} of {review.total} correct
+                </Text>
+              </View>
+            </View>
+
+            {review.questions.map((q, idx) => (
+              <View
+                key={q.id}
+                style={{
+                  backgroundColor: theme.colors.surface,
+                  borderRadius: theme.radius.lg,
+                  padding: 16,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: q.isCorrect ? theme.colors.green : '#FECACA',
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.secondary }}>
+                    QUESTION {idx + 1}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    {q.isCorrect ? (
+                      <Check size={14} color={theme.colors.green} />
+                    ) : (
+                      <X size={14} color="#DC2626" />
+                    )}
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: q.isCorrect ? theme.colors.green : '#DC2626' }}>
+                      {q.isCorrect ? 'Correct' : 'Incorrect'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={{ fontSize: 15, fontWeight: '700', color: theme.colors.text, marginBottom: 10 }}>
+                  {q.question}
+                </Text>
+
+                {q.options.map((opt, optIdx) => {
+                  const isCorrectOpt = opt === q.correctAnswer;
+                  const isUserOpt = opt === q.userAnswer;
+                  return (
+                    <View
+                      key={`${q.id}-${optIdx}`}
+                      style={{
+                        paddingVertical: 8,
+                        paddingHorizontal: 10,
+                        borderRadius: theme.radius.md,
+                        marginBottom: 6,
+                        backgroundColor: isCorrectOpt
+                          ? '#DCFCE7'
+                          : isUserOpt && !isCorrectOpt
+                            ? '#FEE2E2'
+                            : theme.colors.bg,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, color: theme.colors.text, flex: 1 }}>
+                        {String.fromCharCode(65 + optIdx)}. {opt}
+                      </Text>
+                      {isCorrectOpt && <Check size={14} color={theme.colors.green} />}
+                      {isUserOpt && !isCorrectOpt && <X size={14} color="#DC2626" />}
+                    </View>
+                  );
+                })}
+
+                <Text style={{ fontSize: 12, color: theme.colors.secondary, marginTop: 6 }}>
+                  Your answer: {q.userAnswer ?? 'Not answered'}
+                </Text>
+                {!!q.explanation && (
+                  <Text style={{ fontSize: 12, color: theme.colors.text, marginTop: 6, lineHeight: 17 }}>
+                    {q.explanation}
+                  </Text>
+                )}
+              </View>
+            ))}
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

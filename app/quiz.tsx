@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -26,7 +27,15 @@ import {
   X,
 } from 'lucide-react-native';
 import { theme } from '@/lib/theme';
-import { materialsApi, quizApi, type QuizGenerationResponse, type QuizSubmissionResponse } from '@/lib/api';
+import {
+  materialsApi,
+  profileApi,
+  quizApi,
+  type LearningProfile,
+  type MaterialItem,
+  type QuizGenerationResponse,
+  type QuizSubmissionResponse,
+} from '@/lib/api';
 
 type Screen =
   | 'subjects'
@@ -41,10 +50,10 @@ type Screen =
 export default function Quiz() {
   const params = useLocalSearchParams<{ subject?: string; topic?: string }>();
   const [screen, setScreen] = useState<Screen>(params.subject || params.topic ? 'topics' : 'subjects');
-  const [answer, setAnswer] = useState('x = 4 and x = −1');
-  const [selectedSubject, setSelectedSubject] = useState(params.subject || 'Mathematics');
-  const [topic, setTopic] = useState(params.topic || 'Quadratic equations');
-  const [questions, setQuestions] = useState('10 questions');
+  const [answer, setAnswer] = useState('');
+  const [selectedSubject, setSelectedSubject] = useState(params.subject || '');
+  const [topic, setTopic] = useState(params.topic || '');
+  const [questions, setQuestions] = useState('5 questions');
   const [difficulty, setDifficulty] = useState('Mixed');
   const [quiz, setQuiz] = useState<QuizGenerationResponse | null>(null);
   const [submission, setSubmission] = useState<QuizSubmissionResponse | null>(null);
@@ -52,21 +61,53 @@ export default function Quiz() {
   const [answersByQuestion, setAnswersByQuestion] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [materials, setMaterials] = useState<MaterialItem[]>([]);
+  const [profile, setProfile] = useState<LearningProfile | null>(null);
+  const [loadingData, setLoadingData] = useState(true);
+  const [quizStartedAt, setQuizStartedAt] = useState<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    Promise.all([
+      materialsApi.list().catch(() => []),
+      profileApi.get().catch(() => null),
+    ])
+      .then(([mats, prof]) => {
+        const ready = mats.filter((m) => m.processing_status === 'ready');
+        setMaterials(ready);
+        setProfile(prof);
+        if (!selectedSubject && ready.length > 0) {
+          setSelectedSubject(ready[0].subject_id || 'General');
+        }
+        if (!topic && ready.length > 0) {
+          setTopic(ready[0].title);
+        }
+      })
+      .finally(() => setLoadingData(false));
+  }, []);
 
   const startQuiz = async () => {
     setBusy(true); setError(null);
     try {
-      const materials = await materialsApi.list();
-      const ready = materials.filter((material) => material.processing_status === 'ready');
+      const ready = materials.length > 0
+        ? materials
+        : (await materialsApi.list()).filter((material) => material.processing_status === 'ready');
       if (!ready.length) throw new Error('Upload and process relevant learning material before starting a quiz.');
+      const subjectMaterials = ready.filter((m) => (m.subject_id || 'General') === selectedSubject);
+      const targetMaterials = subjectMaterials.length > 0 ? subjectMaterials : ready;
       const generated = await quizApi.generate({
-        subject: selectedSubject,
-        topic,
-        materialIds: ready.map((material) => material.id),
+        subject: selectedSubject || targetMaterials[0].subject_id || 'General',
+        topic: topic.trim() || targetMaterials[0].title,
+        materialIds: targetMaterials.map((material) => material.id),
         difficulty: difficulty === 'Easy' || difficulty === 'Hard' ? difficulty.toLowerCase() as 'easy' | 'hard' : 'medium',
-        questionCount: Number.parseInt(questions, 10) || 10,
+        questionCount: Number.parseInt(questions, 10) || 5,
       });
-      setQuiz(generated); setCurrentIndex(0); setAnswersByQuestion({}); setScreen('question');
+      setQuiz(generated);
+      setCurrentIndex(0);
+      setAnswersByQuestion({});
+      setQuizStartedAt(Date.now());
+      setElapsedSeconds(0);
+      setScreen('question');
     } catch (caught: any) { setError(caught?.message ?? 'Unable to generate the quiz.'); }
     finally { setBusy(false); }
   };
@@ -76,6 +117,9 @@ export default function Quiz() {
     setBusy(true); setError(null);
     try {
       const result = await quizApi.submit(quiz.quizId, Object.entries(answersByQuestion).map(([questionId, answer]) => ({ questionId, answer })));
+      if (quizStartedAt) {
+        setElapsedSeconds(Math.max(1, Math.round((Date.now() - quizStartedAt) / 1000)));
+      }
       setSubmission(result); setScreen('results');
     } catch (caught: any) { setError(caught?.message ?? 'Unable to submit the quiz.'); }
     finally { setBusy(false); }
@@ -87,8 +131,15 @@ export default function Quiz() {
   if (screen === 'subjects') {
     return (
       <SubjectScreen
+        materials={materials}
+        profile={profile}
+        loading={loadingData}
         selectedSubject={selectedSubject}
-        onSelectSubject={(s) => setSelectedSubject(s)}
+        onSelectSubject={(s) => {
+          setSelectedSubject(s);
+          const matchingMat = materials.find((m) => (m.subject_id || 'General') === s);
+          if (matchingMat) setTopic(matchingMat.title);
+        }}
         onContinue={() => setScreen('topics')}
         onClose={() => router.back()}
       />
@@ -98,7 +149,9 @@ export default function Quiz() {
   if (screen === 'topics') {
     return (
       <TopicScreen
-        subject={selectedSubject}
+        subject={selectedSubject || 'General'}
+        materials={materials}
+        profile={profile}
         topic={topic}
         setTopic={setTopic}
         questions={questions}
@@ -127,10 +180,12 @@ export default function Quiz() {
       <Results
         onReview={() => setScreen('review')}
         onDone={() => router.replace('/(tabs)/home')}
-        onRetake={() => { setSubmission(null); setCurrentIndex(0); setScreen('question'); }}
+        onRetake={() => { setSubmission(null); setCurrentIndex(0); setQuizStartedAt(Date.now()); setScreen('question'); }}
         percentage={submission?.percentage ?? 0}
         score={submission?.score ?? 0}
         total={submission?.total ?? quiz?.questions.length ?? 0}
+        elapsedSeconds={elapsedSeconds}
+        topic={topic}
       />
     );
   }
@@ -192,22 +247,50 @@ function Header({
 }
 
 function SubjectScreen({
+  materials,
+  profile,
+  loading,
   selectedSubject,
   onSelectSubject,
   onContinue,
   onClose,
 }: {
+  materials: MaterialItem[];
+  profile: LearningProfile | null;
+  loading: boolean;
   selectedSubject: string;
   onSelectSubject: (name: string) => void;
   onContinue: () => void;
   onClose: () => void;
 }) {
-  const subjects = [
-    ['Mathematics', '14 topics', '68%', Target, '#2563EB'],
-    ['Programming', '10 topics', '54%', Code2, '#7C3AED'],
-    ['Statistics', '8 topics', '81%', BarChart3, '#16A34A'],
-    ['English', '9 topics', '42%', FileQuestion, '#D97706'],
-  ] as const;
+  const palette = ['#2563EB', '#7C3AED', '#16A34A', '#D97706'];
+  const icons = [Target, Code2, BarChart3, FileQuestion];
+
+  // Build subject cards from uploaded materials + profile subjectMastery
+  const subjectMap = new Map<string, { materialsCount: number; percentage: number }>();
+  for (const m of materials) {
+    const subj = m.subject_id || 'General';
+    const existing = subjectMap.get(subj) ?? { materialsCount: 0, percentage: 0 };
+    existing.materialsCount += 1;
+    subjectMap.set(subj, existing);
+  }
+  for (const sm of profile?.subjectMastery ?? []) {
+    const existing = subjectMap.get(sm.subject) ?? { materialsCount: 0, percentage: 0 };
+    existing.percentage = sm.percentage;
+    subjectMap.set(sm.subject, existing);
+  }
+
+  const subjects = Array.from(subjectMap.entries()).map(([name, info], idx) => ({
+    name,
+    count: `${info.materialsCount} material${info.materialsCount === 1 ? '' : 's'}`,
+    score: `${info.percentage}%`,
+    percentage: info.percentage,
+    Icon: icons[idx % icons.length],
+    color: palette[idx % palette.length],
+  }));
+
+  const topRec = profile?.recommendations?.[0];
+  const topWeak = profile?.weakTopics?.[0];
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -217,51 +300,78 @@ function SubjectScreen({
         showsVerticalScrollIndicator={false}
       >
         <Text style={s.heroTitle}>What do you want to practise?</Text>
-        <Text style={s.subtitle}>Pick a subject to customize topics and difficulty.</Text>
+        <Text style={s.subtitle}>Pick a subject from your uploaded materials to customize topics and difficulty.</Text>
 
-        <View style={s.subjectGrid}>
-          {subjects.map(([name, count, score, Icon, color]) => (
-            <Pressable
-              key={name}
-              onPress={() => {
-                onSelectSubject(name);
-                onContinue();
-              }}
-              style={[
-                s.subjectCard,
-                selectedSubject === name && s.subjectSelected,
-              ]}
-            >
-              <View style={[s.subjectIcon, { backgroundColor: `${color}18` }]}>
-                <Icon size={24} color={color} />
-              </View>
-              <Text style={s.subjectName}>{name}</Text>
-              <View style={s.subjectMeta}>
-                <Text style={s.metaText}>{count}</Text>
-                <Text style={{ color, fontWeight: '700' }}>{score}</Text>
-              </View>
-              <View style={s.miniBar}>
-                <View
-                  style={[
-                    s.miniFill,
-                    { width: score as `${number}%`, backgroundColor: color },
-                  ]}
-                />
-              </View>
-            </Pressable>
-          ))}
-        </View>
-
-        <View style={s.recommend}>
-          <Sparkles size={20} color={theme.colors.violet} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.recommendLabel}>AI ADAPTIVE RECOMMENDATION</Text>
-            <Text style={s.recommendTitle}>Suggested: Quadratic equations</Text>
-            <Text style={s.recommendBody}>
-              Based on your recent scores, this topic has the highest room for score improvement.
-            </Text>
+        {loading ? (
+          <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color={theme.colors.blue} />
           </View>
-        </View>
+        ) : subjects.length === 0 ? (
+          <View style={s.recommend}>
+            <Sparkles size={20} color={theme.colors.blue} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.recommendLabel}>NO MATERIALS UPLOADED YET</Text>
+              <Text style={s.recommendTitle}>Upload study materials to generate quizzes</Text>
+              <Text style={s.recommendBody}>
+                Quizzes are strictly grounded in your uploaded PDFs, notes, and slides.
+              </Text>
+              <Pressable
+                style={[s.primary, { marginTop: 12 }]}
+                onPress={() => router.push('/materials')}
+              >
+                <Text style={s.primaryText}>Go to Materials</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View style={s.subjectGrid}>
+            {subjects.map(({ name, count, score, percentage, Icon, color }) => (
+              <Pressable
+                key={name}
+                onPress={() => {
+                  onSelectSubject(name);
+                  onContinue();
+                }}
+                style={[
+                  s.subjectCard,
+                  selectedSubject === name && s.subjectSelected,
+                ]}
+              >
+                <View style={[s.subjectIcon, { backgroundColor: `${color}18` }]}>
+                  <Icon size={24} color={color} />
+                </View>
+                <Text style={s.subjectName}>{name}</Text>
+                <View style={s.subjectMeta}>
+                  <Text style={s.metaText}>{count}</Text>
+                  <Text style={{ color, fontWeight: '700' }}>{score}</Text>
+                </View>
+                <View style={s.miniBar}>
+                  <View
+                    style={[
+                      s.miniFill,
+                      { width: `${Math.min(100, Math.max(0, percentage))}%` as `${number}%`, backgroundColor: color },
+                    ]}
+                  />
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        {(topRec || topWeak) && (
+          <View style={s.recommend}>
+            <Sparkles size={20} color={theme.colors.violet} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.recommendLabel}>AI ADAPTIVE RECOMMENDATION</Text>
+              <Text style={s.recommendTitle}>
+                Suggested: {topRec?.topic || topWeak?.topic}
+              </Text>
+              <Text style={s.recommendBody}>
+                {topRec?.reason || `Your mastery on ${topWeak?.topic} is ${topWeak?.percentage}%. Practice now to improve.`}
+              </Text>
+            </View>
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -269,6 +379,8 @@ function SubjectScreen({
 
 function TopicScreen({
   subject,
+  materials,
+  profile,
   topic,
   setTopic,
   questions,
@@ -279,6 +391,8 @@ function TopicScreen({
   onStart,
 }: {
   subject: string;
+  materials: MaterialItem[];
+  profile: LearningProfile | null;
   topic: string;
   setTopic: (v: string) => void;
   questions: string;
@@ -288,12 +402,20 @@ function TopicScreen({
   onBack: () => void;
   onStart: () => void;
 }) {
-  const topics = [
-    ['Quadratic equations', 'Last score 58%', 'Needs revision'],
-    ['Functions & graphs', 'Last score 74%', 'Good'],
-    ['Linear equations', 'Last score 90%', 'Mastered'],
-    ['Indices & surds', 'Not attempted yet', 'New'],
-  ];
+  const subjectProgress = (profile?.progress ?? []).filter((p) => p.subject === subject);
+  const subjectMaterials = materials.filter((m) => (m.subject_id || 'General') === subject);
+
+  const topicsMap = new Map<string, { score: string; badge: string }>();
+  for (const p of subjectProgress) {
+    const badge = p.percentage < 60 ? 'Needs revision' : p.percentage >= 80 ? 'Mastered' : 'Good';
+    topicsMap.set(p.topic, { score: `Last score ${p.percentage}%`, badge });
+  }
+  for (const m of subjectMaterials) {
+    if (!topicsMap.has(m.title)) {
+      topicsMap.set(m.title, { score: 'From uploaded material', badge: 'Ready' });
+    }
+  }
+  const topics = Array.from(topicsMap.entries()).map(([name, info]) => [name, info.score, info.badge] as const);
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -302,7 +424,16 @@ function TopicScreen({
         contentContainerStyle={s.content}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={s.sectionTitle}>Select a Topic</Text>
+        <Text style={s.sectionTitle}>Select or Enter a Topic</Text>
+        <View style={[s.topic, { paddingVertical: 10, marginBottom: 14 }]}>
+          <TextInput
+            value={topic}
+            onChangeText={setTopic}
+            placeholder="Type a topic from your notes..."
+            placeholderTextColor={theme.colors.muted}
+            style={{ flex: 1, fontSize: 15, color: theme.colors.text }}
+          />
+        </View>
         {topics.map(([name, score, badge]) => (
           <Pressable
             key={name}
@@ -431,7 +562,15 @@ function QuestionScreen({
           <View
             style={[
               s.progressFill,
-              { width: screen === 'confirm' ? '100%' : '30%' },
+              {
+                width: `${
+                  screen === 'confirm'
+                    ? 100
+                    : totalQuestions > 0
+                      ? Math.min(100, Math.round((questionNumber / totalQuestions) * 100))
+                      : 0
+                }%`,
+              },
             ]}
           />
         </View>
@@ -554,9 +693,12 @@ function Results({
   onReview,
   onDone,
   onRetake,
-  percentage,
-  score,
-  total,
+  percentage = 0,
+  score = 0,
+  total = 0,
+  elapsedSeconds = 0,
+  topic = 'this topic',
+  weakTopics = [],
 }: {
   onReview: () => void;
   onDone: () => void;
@@ -564,7 +706,16 @@ function Results({
   percentage: number;
   score: number;
   total: number;
+  elapsedSeconds?: number;
+  topic?: string;
+  weakTopics?: string[];
 }) {
+  const { user } = useAuth();
+  const firstName = user?.name?.trim().split(/\s+/)[0] || 'Student';
+  const mins = Math.floor(elapsedSeconds / 60);
+  const secs = elapsedSeconds % 60;
+  const formattedTime = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
       <Header title="Quiz Results" close onBack={onDone} />
@@ -577,14 +728,18 @@ function Results({
           <Text style={s.scoreSub}>{score} of {total} correct</Text>
         </View>
 
-        <Text style={s.resultsTitle}>Good effort, {useAuth().user?.name?.trim().split(/\s+/)[0] || 'Student'}!</Text>
+        <Text style={s.resultsTitle}>
+          {percentage >= 80 ? `Great work, ${firstName}!` : `Good effort, ${firstName}!`}
+        </Text>
         <Text style={s.subtitle}>
-          You're improving on quadratics. Focus on factorising signs to push past 80%.
+          {percentage >= 80
+            ? `You scored ${percentage}% on ${topic}. Keep up the strong mastery!`
+            : `You scored ${percentage}% on ${topic}. Review the explanations below to strengthen weak areas.`}
         </Text>
 
         <View style={s.statRow}>
           {[
-            ['8m 12s', 'Time taken', Clock3],
+            [formattedTime, 'Time taken', Clock3],
             [String(score), 'Correct', Check],
             [String(Math.max(0, total - score)), 'Incorrect', X],
           ].map(([value, label, Icon]) => {
@@ -602,30 +757,31 @@ function Results({
           })}
         </View>
 
-        <Text style={s.sectionTitle}>Breakdown by sub-topic</Text>
-        {[
-          ['Factorising', '2/4', '#DC2626'],
-          ['Quadratic formula', '3/3', '#16A34A'],
-          ['Graphs of quadratics', '2/3', '#D97706'],
-        ].map(([name, score, color]) => (
-          <View key={name} style={s.topicScoreItem}>
-            <View style={s.subjectMeta}>
-              <Text style={s.breakdownName}>{name}</Text>
-              <Text style={{ color, fontWeight: '700' }}>{score}</Text>
-            </View>
-            <View style={s.miniBar}>
-              <View
-                style={[
-                  s.miniFill,
-                  {
-                    width: score === '3/3' ? '100%' : '60%',
-                    backgroundColor: color,
-                  },
-                ]}
-              />
-            </View>
+        <Text style={s.sectionTitle}>Topic Summary</Text>
+        <View style={s.topicScoreItem}>
+          <View style={s.subjectMeta}>
+            <Text style={s.breakdownName}>{topic}</Text>
+            <Text style={{ color: percentage >= 80 ? '#16A34A' : percentage >= 60 ? '#D97706' : '#DC2626', fontWeight: '700' }}>
+              {score}/{total}
+            </Text>
           </View>
-        ))}
+          <View style={s.miniBar}>
+            <View
+              style={[
+                s.miniFill,
+                {
+                  width: `${Math.min(100, Math.max(0, percentage))}%`,
+                  backgroundColor: percentage >= 80 ? '#16A34A' : percentage >= 60 ? '#D97706' : '#DC2626',
+                },
+              ]}
+            />
+          </View>
+        </View>
+        {weakTopics.length > 0 && (
+          <Text style={[s.metaText, { marginTop: 6, marginBottom: 8 }]}>
+            Focus areas: {weakTopics.join(', ')}
+          </Text>
+        )}
 
         <Pressable style={s.primary} onPress={onReview}>
           <Sparkles size={18} color="#FFFFFF" />
@@ -797,7 +953,15 @@ function Review({
         {/* Ask AI Tutor why wrong */}
         <Pressable
           style={s.whyWrongButton}
-          onPress={() => router.push('/(tabs)/tutor')}
+          onPress={() =>
+            router.push({
+              pathname: '/(tabs)/whiteboard',
+              params: {
+                mode: 'ai',
+                autoPrompt: `Explain why my answer "${userAnswer || 'none'}" was wrong for the question: "${currentQuestion?.question ?? ''}".${currentExplanation?.correctAnswer ? ` The correct answer is "${currentExplanation.correctAnswer}".` : ''}`,
+              },
+            })
+          }
         >
           <Bot size={18} color={theme.colors.violet} />
           <Text style={s.whyWrongText}>Ask AI Tutor why I got this wrong</Text>

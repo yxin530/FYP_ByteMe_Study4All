@@ -9,12 +9,75 @@ import { useAuth } from '@/lib/authContext';
 
 type StudyGroup = { id: string; name: string; subject: string };
 type ProposedEdit = Awaited<ReturnType<typeof whiteboardApi.proposeEdit>>;
+type AiSessionItem = { id: string; title: string; messages: Array<{ id: string; role: 'user' | 'assistant'; text: string }> };
+
+const DEFAULT_AI_SESSION: AiSessionItem = {
+  id: 'ai-session-1',
+  title: 'New AI Tutor Chat',
+  messages: [],
+};
+
+const aiSessionsMemoryCache: Record<string, AiSessionItem[]> = {};
+
+function getAiHistoryKey(userId?: string): string {
+  const safeId = (userId || 'anon').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `study4all_ai_sessions_${safeId}`;
+}
+
+async function loadPersistedAiSessions(userId?: string): Promise<AiSessionItem[] | null> {
+  const key = getAiHistoryKey(userId);
+  if (aiSessionsMemoryCache[key]?.length) {
+    return aiSessionsMemoryCache[key];
+  }
+  try {
+    let raw: string | null = null;
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      raw = window.localStorage.getItem(key);
+    } else {
+      const FileSystem = await import('expo-file-system');
+      const file = new FileSystem.File(FileSystem.Paths.document, `${key}.json`);
+      if (file.exists) {
+        raw = await file.text();
+      }
+    }
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      aiSessionsMemoryCache[key] = parsed;
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function savePersistedAiSessions(userId: string | undefined, sessions: AiSessionItem[]): Promise<void> {
+  const key = getAiHistoryKey(userId);
+  const trimmed = sessions.slice(0, 20);
+  aiSessionsMemoryCache[key] = trimmed;
+  try {
+    const serialized = JSON.stringify(trimmed);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, serialized);
+    } else {
+      const FileSystem = await import('expo-file-system');
+      const file = new FileSystem.File(FileSystem.Paths.document, `${key}.json`);
+      file.write(serialized);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function WhiteboardScreen() {
   const params = useLocalSearchParams<{
     studyGroupId?: string;
     studyGroupName?: string;
     studyGroupSubject?: string;
+    mode?: string;
+    materialId?: string;
+    autoPrompt?: string;
   }>();
   const { isAuthenticated, session, user } = useAuth();
   const isDemo = session?.access_token === 'demo-guest-token';
@@ -71,11 +134,7 @@ export default function WhiteboardScreen() {
     setStudyGroupTab('chat');
   }, [params.studyGroupId, params.studyGroupName, params.studyGroupSubject]);
   const [studyGroupTab, setStudyGroupTab] = useState<'chat' | 'materials' | 'quiz'>('chat');
-  const [studyGroupMessages, setStudyGroupMessages] = useState<Array<{ id: string; sender: string; isMe: boolean; body: string }>>([
-    { id: 'sg-m1', sender: 'Arjun Nair', isMe: false, body: 'Anyone free on Wednesday for chapter 3?' },
-    { id: 'sg-m2', sender: 'You', isMe: true, body: 'Yes! I shared my Quadratics notes.' },
-    { id: 'sg-m3', sender: 'Mei Ling', isMe: false, body: "Let's do the weekly quiz after." },
-  ]);
+  const [studyGroupMessages, setStudyGroupMessages] = useState<Array<{ id: string; sender: string; isMe: boolean; body: string }>>([]);
   const [studyGroupDraft, setStudyGroupDraft] = useState('');
   const [weeklyQuizData, setWeeklyQuizData] = useState<{
     questions: Array<{ id: string; question: string; options: string[]; correctAnswer?: string }>;
@@ -87,19 +146,59 @@ export default function WhiteboardScreen() {
   const [wbAiMode, setWbAiMode] = useState<'ask' | 'edit'>('ask');
   const [wbAiMessages, setWbAiMessages] = useState<Array<{ id: string; role: 'user' | 'assistant'; text: string; sources?: string[] }>>([]);
   const [wbAiDraft, setWbAiDraft] = useState('');
-  const [aiSessions, setAiSessions] = useState<Array<{ id: string; title: string; messages: Array<{ id: string; role: 'user' | 'assistant'; text: string }> }>>([
-    {
-      id: 'ai-session-1',
-      title: 'Quadratic Equations Help',
-      messages: [
-        { id: 'u-init', role: 'user', text: 'Summarize my Chapter 3 notes' },
-        { id: 'a-init', role: 'assistant', text: 'Chapter 3 covers Quadratic Equations (`ax^2 + bx + c = 0`), the discriminant (`b^2 - 4ac`), and factorisation.' },
-      ],
-    },
-  ]);
+  const [aiSessions, setAiSessions] = useState<AiSessionItem[]>([DEFAULT_AI_SESSION]);
   const [activeAiSessionId, setActiveAiSessionId] = useState<string>('ai-session-1');
+  const [aiHistoryLoaded, setAiHistoryLoaded] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    setAiHistoryLoaded(false);
+    loadPersistedAiSessions(user?.id).then((saved) => {
+      if (!mounted) return;
+      if (saved && saved.length > 0) {
+        setAiSessions(saved);
+        setActiveAiSessionId(saved[0].id);
+      } else {
+        setAiSessions([DEFAULT_AI_SESSION]);
+        setActiveAiSessionId(DEFAULT_AI_SESSION.id);
+      }
+      setAiHistoryLoaded(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!aiHistoryLoaded) return;
+    savePersistedAiSessions(user?.id, aiSessions);
+  }, [aiSessions, aiHistoryLoaded, user?.id]);
+
+  useEffect(() => {
+    if (params.mode === 'ai') {
+      setActive(null);
+      setActiveStudyGroup(null);
+      if (params.materialId) {
+        setSelectedMaterials([params.materialId]);
+      }
+    }
+  }, [params.mode, params.materialId]);
   const [aiDraft, setAiDraft] = useState('');
   const [aiSending, setAiSending] = useState(false);
+  const lastAutoPromptRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      params.mode === 'ai' &&
+      params.autoPrompt &&
+      aiHistoryLoaded &&
+      materials.length > 0 &&
+      lastAutoPromptRef.current !== params.autoPrompt
+    ) {
+      lastAutoPromptRef.current = params.autoPrompt;
+      sendAiMessage(params.autoPrompt);
+    }
+  }, [params.mode, params.autoPrompt, aiHistoryLoaded, materials.length]);
   const [conflictDraft, setConflictDraft] = useState<{ content: string; currentContent: string; currentRevision: number } | null>(null);
 
   const bubblePan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
@@ -276,12 +375,12 @@ export default function WhiteboardScreen() {
         appendAiMessage(targetSessionId, { id: `a-${Date.now()}`, role: 'assistant', text: reply });
         return;
       }
-      const readyIds = materials.map((m) => m.id);
+      const targetIds = selectedMaterials.length > 0 ? selectedMaterials : materials.map((m) => m.id);
       const res: any = await tutorApi.sendMessage({
         message: text,
-        materialIds: readyIds,
+        materialIds: targetIds,
       });
-      const replyText = res?.reply ?? res?.answer ?? res?.explanation ?? 'I could not find a grounded answer in your materials.';
+      const replyText = res?.content ?? res?.reply ?? res?.answer ?? res?.explanation ?? 'I could not find a grounded answer in your materials.';
       appendAiMessage(targetSessionId, { id: `a-${Date.now()}`, role: 'assistant', text: replyText });
     } catch (e: any) {
       appendAiMessage(targetSessionId, {
@@ -1044,7 +1143,7 @@ export default function WhiteboardScreen() {
             </Text>
             <View style={styles.promptGrid}>
               {[
-                'Summarize my Chapter 3 notes',
+                'Summarize my uploaded notes',
                 'Explain the discriminant formula',
                 'Quiz me on quadratic equations',
               ].map((prompt) => (

@@ -361,6 +361,26 @@ export type QuizQuestion = { id: string; question: string; options: string[]; di
 export type QuizGenerationResponse = { quizId: string; subject: string; topic: string; difficulty: 'easy' | 'medium' | 'hard'; questions: QuizQuestion[]; sourceReferences: Array<{ materialId: string; materialVersionHash: string; title: string; excerpt: string }>; status: string };
 export type QuizSubmissionResponse = { quizId: string; score: number; total: number; percentage: number; recommendedDifficulty: 'easy' | 'medium' | 'hard'; status: string };
 
+export type QuizReviewResponse = {
+  quizId: string;
+  subject: string;
+  topic: string;
+  difficulty: string;
+  score: number;
+  total: number;
+  percentage: number;
+  submittedAt: string;
+  questions: Array<{
+    id: string;
+    question: string;
+    options: string[];
+    correctAnswer: string;
+    userAnswer: string | null;
+    isCorrect: boolean;
+    explanation: string;
+  }>;
+};
+
 export const quizApi = {
   generate: async (params: { subject: string; topic: string; materialIds: string[]; difficulty?: 'easy' | 'medium' | 'hard'; questionCount?: number }): Promise<QuizGenerationResponse> =>
     request<QuizGenerationResponse>('/api/quiz/generate', { method: 'POST', body: JSON.stringify(params) }),
@@ -368,6 +388,8 @@ export const quizApi = {
     request<QuizSubmissionResponse>('/api/quiz/submit', { method: 'POST', body: JSON.stringify({ quizId, answers }) }),
   explain: async (quizId: string, questionId: string): Promise<{ questionId: string; explanation: string; correctAnswer: string; sourceReferences: unknown[]; status: string }> =>
     request('/api/quiz/explain', { method: 'POST', body: JSON.stringify({ quizId, questionId }) }),
+  review: async (quizId: string): Promise<QuizReviewResponse> =>
+    request<QuizReviewResponse>(`/api/quiz/${encodeURIComponent(quizId)}/review`, { method: 'GET' }),
 };
 
 export type LearningProfile = {

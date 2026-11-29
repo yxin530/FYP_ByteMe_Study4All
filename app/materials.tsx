@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
   FileText,
   Headphones,
+  Image as ImageIcon,
   MoreVertical,
   Plus,
   RefreshCw,
@@ -20,6 +22,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -28,6 +31,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { theme } from '@/lib/theme';
@@ -53,9 +59,14 @@ function mapBackendToItem(m: BackendMaterial): MaterialItem {
   const typeName = (m.material_type || 'PDF').toUpperCase();
   const summaryPoints = m.extracted_text
     ? m.extracted_text
-        .split(/\r?\n/)
+        .split(/\r?\n|(?<=[.?!])\s+/)
         .map((s) => s.trim().replace(/^[-•*#\d.]+\s*/, ''))
-        .filter((s) => s.length >= 15 && s.length <= 160)
+        .filter((s) => {
+          if (s.length < 15 || s.length > 160) return false;
+          if (/\/(Type|Font|Page|Filter|FlateDecode|Length|Contents)|endobj|endstream|\bxref\b/.test(s)) return false;
+          const alphaSpace = (s.match(/[a-zA-Z\s]/g) || []).length;
+          return alphaSpace / s.length >= 0.65;
+        })
         .slice(0, 4)
     : [];
 
@@ -121,6 +132,18 @@ export default function MaterialsScreen() {
       setErrorMessage('');
       if (list && list.length > 0) {
         setFiles(list.map(mapBackendToItem));
+        // Automatically recover any materials stuck in pending/processing
+        const stuck = list.filter((m) => m.processing_status === 'pending' || m.processing_status === 'processing');
+        for (const m of stuck) {
+          materialsApi
+            .process(m.id)
+            .then((updated) => {
+              const mapped = mapBackendToItem(updated);
+              setFiles((prev) => prev.map((item) => (item.id === mapped.id ? mapped : item)));
+              setSelected((prev) => (prev?.id === mapped.id ? mapped : prev));
+            })
+            .catch(() => {});
+        }
       } else {
         setFiles([]);
       }
@@ -181,6 +204,10 @@ export default function MaterialsScreen() {
         file={selected}
         back={() => setMode('library')}
         onDelete={() => handleDeleteMaterial(selected.id)}
+        onUpdate={(updated) => {
+          setFiles((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+          setSelected(updated);
+        }}
       />
     );
   }
@@ -367,10 +394,12 @@ function Details({
   file,
   back,
   onDelete,
+  onUpdate,
 }: {
   file: MaterialItem;
   back: () => void;
   onDelete: () => void;
+  onUpdate: (updated: MaterialItem) => void;
 }) {
   const [downloading, setDownloading] = useState(false);
 
@@ -460,6 +489,13 @@ function Details({
             <Sparkles size={16} color={theme.colors.violet} />
             <Text style={styles.summaryHeading}>AI GROUNDED SUMMARY</Text>
           </View>
+          {(!file.raw?.extracted_text ||
+            file.raw.extracted_text === 'PDF document indexed with grounded structure.' ||
+            file.raw.extracted_text.length < 80) && (
+            <Text style={{ fontSize: 13, color: theme.colors.amber, marginBottom: 8, lineHeight: 18 }}>
+              This material was uploaded before full text extraction was enabled and has almost no indexed text ({file.size}). Please delete and re-upload it so the AI Tutor and Quizzes can read all pages.
+            </Text>
+          )}
           {file.summary.map((point) => (
             <View key={point} style={styles.bulletRow}>
               <Text style={styles.bulletDot}>•</Text>
@@ -471,8 +507,35 @@ function Details({
         {/* Action CTAs */}
         <View style={styles.detailActions}>
           <Pressable
+            style={styles.secondaryButton}
+            onPress={async () => {
+              try {
+                setDownloading(true);
+                const updated = await materialsApi.process(file.id);
+                const mapped = mapBackendToItem(updated);
+                onUpdate(mapped);
+                Alert.alert('Processed', `"${mapped.name}" is ${mapped.status}.`);
+              } catch (err: any) {
+                Alert.alert('Processing Error', err?.message || 'Unable to process material.');
+              } finally {
+                setDownloading(false);
+              }
+            }}
+            disabled={downloading}
+          >
+            <RefreshCw size={18} color={theme.colors.blue} />
+            <Text style={styles.secondaryButtonText}>
+              {file.status !== 'Ready for AI' ? 'Retry AI Processing' : 'Re-process for AI'}
+            </Text>
+          </Pressable>
+          <Pressable
             style={styles.primaryButton}
-            onPress={() => router.push('/(tabs)/tutor')}
+            onPress={() =>
+              router.push({
+                pathname: '/(tabs)/whiteboard',
+                params: { mode: 'ai', materialId: file.id },
+              })
+            }
           >
             <Sparkles size={18} color="#FFFFFF" />
             <Text style={styles.primaryButtonText}>Ask AI Tutor about this</Text>
@@ -539,32 +602,173 @@ function UploadFlow({
   const [subject, setSubject] = useState('Mathematics');
   const [fileType, setFileType] = useState<'pdf' | 'doc' | 'text' | 'image'>('pdf');
   const [content, setContent] = useState('');
+  const [pickedFile, setPickedFile] = useState<{
+    name: string;
+    uri: string;
+    mimeType?: string;
+    size?: number;
+  } | null>(null);
+
+  const inferFileType = (name: string, mime?: string): 'pdf' | 'doc' | 'text' | 'image' => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.pdf') || mime?.includes('pdf')) return 'pdf';
+    if (lower.match(/\.(png|jpg|jpeg|webp|gif)$/) || mime?.startsWith('image/')) return 'image';
+    if (lower.match(/\.(txt|md|csv)$/) || mime?.startsWith('text/')) return 'text';
+    return 'doc';
+  };
+
+  const handlePickFile = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/pdf',
+          'text/plain',
+          'text/markdown',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'image/*',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      setPickedFile({
+        name: asset.name,
+        uri: asset.uri,
+        mimeType: asset.mimeType,
+        size: asset.size,
+      });
+      if (!title.trim()) {
+        setTitle(asset.name.replace(/\.[^/.]+$/, ''));
+      }
+      setFileType(inferFileType(asset.name, asset.mimeType));
+    } catch (err: any) {
+      Alert.alert('File selection failed', err?.message || 'Unable to select file.');
+    }
+  };
+
+  const applyImageAsset = (asset: ImagePicker.ImagePickerAsset) => {
+    const fileName = asset.fileName || `photo-${Date.now()}.jpg`;
+    setPickedFile({
+      name: fileName,
+      uri: asset.uri,
+      mimeType: asset.mimeType || 'image/jpeg',
+      size: asset.fileSize,
+    });
+    if (!title.trim()) {
+      setTitle(fileName.replace(/\.[^/.]+$/, ''));
+    }
+    setFileType('image');
+  };
+
+  const handleTakePhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission required', 'Please allow camera access to take a photo of your notes.');
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets?.length) {
+        applyImageAsset(result.assets[0]);
+      }
+    } catch (err: any) {
+      Alert.alert('Camera error', err?.message || 'Unable to open camera.');
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Permission required', 'Please allow photo library access to select an image.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets?.length) {
+        applyImageAsset(result.assets[0]);
+      }
+    } catch (err: any) {
+      Alert.alert('Gallery error', err?.message || 'Unable to open photo library.');
+    }
+  };
+
+  const readUriAsBase64 = async (uri: string): Promise<string> => {
+    if (Platform.OS === 'web') {
+      const response = await fetch(uri);
+      const blob = await response.blob();
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          const base64 = res.includes(',') ? res.split(',')[1] : res;
+          resolve(base64);
+        };
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    const file = new FileSystem.File(uri);
+    return await file.base64();
+  };
 
   const handleStartUpload = async () => {
     if (!title.trim()) {
       Alert.alert('Required field', 'Please provide a document title.');
       return;
     }
+    if (!pickedFile && !content.trim()) {
+      Alert.alert('Missing content', 'Please select a file to upload or paste your study notes.');
+      return;
+    }
 
     try {
       setMode('progress');
-      setProgress(25);
+      setProgress(15);
+
+      // Read file before creating DB record so failures don't leave orphan pending records
+      let dataBase64: string | null = null;
+      if (pickedFile) {
+        dataBase64 = await readUriAsBase64(pickedFile.uri);
+      }
+
+      setProgress(35);
 
       // 1. Create material on backend
       const created = await materialsApi.create({
         title: title.trim(),
         fileType,
+        fileName: pickedFile?.name,
         subject,
         content: content.trim() || undefined,
       });
 
-      setProgress(65);
+      setProgress(55);
 
-      // 2. Trigger format-specific extraction & processing
-      const processed = await materialsApi.process(created.id);
-      setProgress(100);
+      let finalMaterial = created;
 
-      const item = mapBackendToItem(processed);
+      // 2. Upload binary file if a file was selected (uploadBinary already extracts & marks ready)
+      if (pickedFile && dataBase64) {
+        finalMaterial = await materialsApi.uploadBinary(created.id, {
+          fileName: pickedFile.name,
+          mimeType: pickedFile.mimeType,
+          dataBase64,
+        });
+        setProgress(100);
+      } else {
+        setProgress(75);
+        // 3. Trigger format-specific extraction & processing for pasted text notes
+        finalMaterial = await materialsApi.process(created.id);
+        setProgress(100);
+      }
+
+      const item = mapBackendToItem(finalMaterial);
       onSuccess(item);
       setMode('success');
     } catch (err: any) {
@@ -598,7 +802,10 @@ function UploadFlow({
               style={styles.primaryButton}
               onPress={() => {
                 close();
-                router.push('/(tabs)/tutor');
+                router.push({
+                  pathname: '/(tabs)/whiteboard',
+                  params: { mode: 'ai' },
+                });
               }}
             >
               <Sparkles size={18} color="#FFFFFF" />
@@ -648,12 +855,31 @@ function UploadFlow({
           </View>
         ) : (
           <View>
-            <View style={styles.dropZone}>
+            <Pressable style={styles.dropZone} onPress={handlePickFile}>
               <Upload size={32} color={theme.colors.blue} />
-              <Text style={styles.dropZoneTitle}>Select files or enter notes</Text>
-              <Text style={styles.dropZoneSubtitle}>
-                Supports PDF, DOC, Text, Image
+              <Text style={styles.dropZoneTitle} numberOfLines={2}>
+                {pickedFile ? pickedFile.name : 'Tap to select a file'}
               </Text>
+              <Text style={styles.dropZoneSubtitle}>
+                {pickedFile
+                  ? `${pickedFile.size ? `${(pickedFile.size / 1024).toFixed(1)} KB · ` : ''}Tap to change file`
+                  : 'Supports PDF, DOC, TXT, or Image — or paste notes below'}
+              </Text>
+            </Pressable>
+
+            <View style={styles.sourceActionRow}>
+              <Pressable style={styles.sourceActionBtn} onPress={handlePickFile}>
+                <FileText size={16} color={theme.colors.blue} />
+                <Text style={styles.sourceActionText}>Browse Files</Text>
+              </Pressable>
+              <Pressable style={styles.sourceActionBtn} onPress={handleTakePhoto}>
+                <Camera size={16} color={theme.colors.blue} />
+                <Text style={styles.sourceActionText}>Take Photo</Text>
+              </Pressable>
+              <Pressable style={styles.sourceActionBtn} onPress={handlePickFromGallery}>
+                <ImageIcon size={16} color={theme.colors.blue} />
+                <Text style={styles.sourceActionText}>Gallery</Text>
+              </Pressable>
             </View>
 
             <Text style={styles.fieldLabel}>Document Title *</Text>
@@ -1121,7 +1347,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   dropZone: {
-    height: 140,
+    minHeight: 140,
+    paddingVertical: 18,
+    paddingHorizontal: 16,
     borderRadius: theme.radius.lg,
     borderWidth: 2,
     borderStyle: 'dashed',
@@ -1129,17 +1357,43 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.blueLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 20,
+    marginBottom: 12,
     gap: 8,
   },
   dropZoneTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: theme.colors.text,
+    textAlign: 'center',
   },
   dropZoneSubtitle: {
     fontSize: 12,
     color: theme.colors.secondary,
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  sourceActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 20,
+  },
+  sourceActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface,
+  },
+  sourceActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.blue,
   },
   fieldLabel: {
     fontSize: 13,

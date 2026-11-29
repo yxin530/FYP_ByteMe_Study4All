@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import {
   Bot,
   Check,
@@ -28,55 +28,89 @@ import {
 import { agentApi, materialsApi, type MaterialItem } from '@/lib/api';
 import { theme } from '@/lib/theme';
 
-const sampleTopics = [
-  '5-minute podcast on factorising quadratics',
-  'Summary of quadratic formula & discriminant',
-  'Real-world examples of parabolic trajectories',
-  'Quick refresher on solving x² - 3x - 4 = 0',
+const defaultSampleTopics = [
+  '5-minute podcast summary of this material',
+  'Explain the key concepts simply',
+  'Real-world examples from my notes',
+  'Quick refresher before my quiz',
 ];
 
 const voices = [
-  { id: 'rachel', name: 'Rachel', style: 'Warm & clear' },
-  { id: 'james', name: 'James', style: 'Deep academic' },
-  { id: 'aria', name: 'Aria', style: 'Energetic tutor' },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', style: 'Warm & clear' },
+  { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', style: 'Calm & articulate' },
+  { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', style: 'Deep academic' },
 ];
 
 export default function LearnScreen() {
-  const [request, setRequest] = useState(
-    'Create a concise audio podcast lesson explaining how to solve quadratic equations by factorising and using the formula.'
-  );
-  const [selectedVoice, setSelectedVoice] = useState('rachel');
+  const [request, setRequest] = useState('');
+  const [selectedVoice, setSelectedVoice] = useState('EXAVITQu4vr4xnSDxMaL');
   const [speed, setSpeed] = useState('1.0x');
   const [isPlaying, setIsPlaying] = useState(false);
-  const [progress, setProgress] = useState(38); // percentage 0..100
-  const [transcript, setTranscript] = useState(
-    `Welcome to Study4All Audio Bites. Today we're breaking down Chapter 3: Quadratic Equations.
-
-First, remember the standard form: a x squared plus b x plus c equals zero.
-
-When factorising, our goal is to find two numbers that multiply to give c and add together to give b. For example, in x squared minus 3x minus 4 equals zero, we look for two numbers whose product is minus 4 and sum is minus 3. Those numbers are minus 4 and positive 1.
-
-Setting each bracket to zero gives our solutions: x equals 4 or x equals minus 1.
-
-If a quadratic cannot easily be factorised, that's when we reach for our trusty quadratic formula: x equals negative b, plus or minus the square root of b squared minus 4ac, all divided by 2a.
-
-Keep practicing, and try the quick quiz right after this lesson!`
-  );
+  const [progress, setProgress] = useState(0); // percentage 0..100
+  const [transcript, setTranscript] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sourceMaterial, setSourceMaterial] = useState('Select ready material in Snap-to-Learn');
+  const [sourceMaterial, setSourceMaterial] = useState('No ready material selected yet');
   const [transcriptId, setTranscriptId] = useState<string | null>(null);
+  const [transcriptStatus, setTranscriptStatus] = useState<'draft' | 'approved'>('draft');
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem | null>(null);
 
+  const player = useAudioPlayer(audioUrl ? { uri: audioUrl } : null);
+  const playerStatus = useAudioPlayerStatus(player);
+
   useEffect(() => {
-    materialsApi.list().then((items) => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    setIsPlaying(Boolean(playerStatus.playing));
+    if (playerStatus.duration > 0) {
+      setProgress(Math.min(100, Math.round((playerStatus.currentTime / playerStatus.duration) * 100)));
+    }
+  }, [playerStatus.playing, playerStatus.currentTime, playerStatus.duration]);
+
+  const formatTime = (seconds: number) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    materialsApi.list().then(async (items) => {
+      if (!mounted) return;
       const ready = items.find((item) => item.processing_status === 'ready' && item.version_hash);
       if (ready) {
         setSelectedMaterial(ready);
         setSourceMaterial(ready.title);
+        const defaultPrompt = `Create a concise audio lesson summarizing ${ready.title}`;
+        setRequest((prev) => (prev.trim() ? prev : defaultPrompt));
+        setLoading(true);
+        try {
+          const result = await agentApi.createAudioTranscript(defaultPrompt, [ready.id]);
+          if (mounted && result?.transcript) {
+            setTranscript(result.transcript);
+            setTranscriptId(result.id);
+            if (result.source_references?.length) {
+              const uniqueTitles = [...new Set(result.source_references.map((s) => s.title).filter(Boolean))];
+              if (uniqueTitles.length) setSourceMaterial(uniqueTitles.join(', '));
+            }
+          }
+        } catch (caught: any) {
+          if (mounted) {
+            setError(caught?.message ?? 'Unable to generate grounded transcript.');
+          }
+        } finally {
+          if (mounted) setLoading(false);
+        }
       }
     }).catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   async function handleGenerateLesson() {
@@ -89,7 +123,7 @@ Keep practicing, and try the quick quiz right after this lesson!`
         return;
       }
       if (transcriptId) {
-        const result = await agentApi.generateAudio(transcriptId, undefined, 'en');
+        const result = await agentApi.generateAudio(transcriptId, selectedVoice, 'en');
         if (result.audio_status !== 'completed' || !result.playback_url) throw new Error(result.error_message ?? 'Audio generation did not complete.');
         setAudioUrl(result.playback_url);
         setIsPlaying(true);
@@ -98,7 +132,7 @@ Keep practicing, and try the quick quiz right after this lesson!`
         if (result?.transcript) {
           setTranscript(result.transcript);
           setTranscriptId(result.id);
-          setSourceMaterial(result.source_references.map((source) => source.title).join(', '));
+          setSourceMaterial([...new Set(result.source_references.map((source) => source.title).filter(Boolean))].join(', '));
         }
       }
     } catch (caught: any) {
@@ -146,9 +180,11 @@ Keep practicing, and try the quick quiz right after this lesson!`
               <Headphones size={26} color={theme.colors.amber} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.lessonTitle}>Factorising & Quadratics Masterclass</Text>
+              <Text style={styles.lessonTitle}>
+                {selectedMaterial ? selectedMaterial.title : 'Audio Lesson'}
+              </Text>
               <Text style={styles.lessonMeta}>
-                AI Voice: {voices.find((v) => v.id === selectedVoice)?.name} · 02:45 total
+                AI Voice: {voices.find((v) => v.id === selectedVoice)?.name} · {audioUrl ? 'Audio ready' : transcriptId ? 'Transcript ready' : 'Generate below'}
               </Text>
             </View>
           </View>
@@ -159,8 +195,12 @@ Keep practicing, and try the quick quiz right after this lesson!`
               <View style={[styles.progressBarFilled, { width: `${progress}%` }]} />
             </View>
             <View style={styles.timeRow}>
-              <Text style={styles.timeText}>01:03</Text>
-              <Text style={styles.timeText}>02:45</Text>
+              <Text style={styles.timeText}>
+                {playerStatus.duration > 0 ? formatTime(playerStatus.currentTime) : audioUrl ? '00:00' : '00:00'}
+              </Text>
+              <Text style={styles.timeText}>
+                {playerStatus.duration > 0 ? formatTime(playerStatus.duration) : audioUrl ? 'Ready' : '--:--'}
+              </Text>
             </View>
           </View>
 
@@ -168,16 +208,27 @@ Keep practicing, and try the quick quiz right after this lesson!`
           <View style={styles.controlsRow}>
             <Pressable
               style={styles.speedPill}
-              onPress={() =>
-                setSpeed((s) => (s === '1.0x' ? '1.25x' : s === '1.25x' ? '1.5x' : '1.0x'))
-              }
+              onPress={() => {
+                const next = speed === '1.0x' ? '1.25x' : speed === '1.25x' ? '1.5x' : '1.0x';
+                setSpeed(next);
+                if (audioUrl) {
+                  const rate = next === '1.25x' ? 1.25 : next === '1.5x' ? 1.5 : 1.0;
+                  player.setPlaybackRate(rate);
+                }
+              }}
             >
               <Text style={styles.speedText}>{speed}</Text>
             </Pressable>
 
             <Pressable
               style={styles.skipButton}
-              onPress={() => setProgress((p) => Math.max(0, p - 10))}
+              onPress={() => {
+                if (audioUrl && playerStatus.duration > 0) {
+                  player.seekTo(Math.max(0, playerStatus.currentTime - 10));
+                } else {
+                  setProgress((p) => Math.max(0, p - 10));
+                }
+              }}
             >
               <RotateCcw size={20} color={theme.colors.text} />
               <Text style={styles.skipLabel}>10s</Text>
@@ -185,12 +236,18 @@ Keep practicing, and try the quick quiz right after this lesson!`
 
             <Pressable
               style={styles.playButton}
-              onPress={async () => {
-                if (audioUrl) {
-                  await Linking.openURL(audioUrl);
-                  setIsPlaying(true);
+              onPress={() => {
+                if (!audioUrl) {
+                  setError('Approve the transcript below to generate audio first.');
+                  return;
+                }
+                if (playerStatus.playing) {
+                  player.pause();
                 } else {
-                  setIsPlaying(!isPlaying);
+                  if (playerStatus.duration > 0 && playerStatus.currentTime >= playerStatus.duration - 0.5) {
+                    player.seekTo(0);
+                  }
+                  player.play();
                 }
               }}
             >
@@ -203,7 +260,13 @@ Keep practicing, and try the quick quiz right after this lesson!`
 
             <Pressable
               style={styles.skipButton}
-              onPress={() => setProgress((p) => Math.min(100, p + 10))}
+              onPress={() => {
+                if (audioUrl && playerStatus.duration > 0) {
+                  player.seekTo(Math.min(playerStatus.duration, playerStatus.currentTime + 10));
+                } else {
+                  setProgress((p) => Math.min(100, p + 10));
+                }
+              }}
             >
               <RotateCw size={20} color={theme.colors.text} />
               <Text style={styles.skipLabel}>10s</Text>
@@ -229,7 +292,15 @@ Keep practicing, and try the quick quiz right after this lesson!`
                 styles.voiceCard,
                 selectedVoice === v.id && styles.voiceCardSelected,
               ]}
-              onPress={() => setSelectedVoice(v.id)}
+              onPress={() => {
+                setSelectedVoice(v.id);
+                if (audioUrl) {
+                  player.pause();
+                  setAudioUrl(null);
+                  setProgress(0);
+                  setStatusNotice(`Voice set to ${v.name}. Tap "Regenerate Audio" below to apply.`);
+                }
+              }}
             >
               <View style={styles.voiceCardHeader}>
                 <Volume2
@@ -258,32 +329,62 @@ Keep practicing, and try the quick quiz right after this lesson!`
           <TextInput
             value={transcript}
             onChangeText={setTranscript}
+            placeholder="Your grounded audio lesson transcript will appear here once generated..."
+            placeholderTextColor={theme.colors.muted}
             multiline
             style={styles.transcriptBody}
             accessibilityLabel="Editable grounded transcript"
           />
           {transcriptId ? (
             <View>
-              <Pressable onPress={async () => {
-                try {
-                  setError(null);
-                  const saved = await agentApi.reviseAudioTranscript(transcriptId, transcript);
-                  setTranscriptId(saved.id);
-                } catch (caught: any) {
-                  setError(caught?.message ?? 'Unable to save transcript revision.');
-                }
-              }}
-              style={styles.saveTranscriptButton}
-            >
-              <Text style={styles.footerLinkText}>Save transcript revision</Text>
+              <Pressable
+                onPress={async () => {
+                  try {
+                    setError(null);
+                    setStatusNotice('Saving revision…');
+                    const saved = await agentApi.reviseAudioTranscript(transcriptId, transcript);
+                    setTranscriptId(saved.id);
+                    setTranscriptStatus('draft');
+                    setStatusNotice('Transcript revision saved. Tap Approve before generating audio.');
+                  } catch (caught: any) {
+                    setStatusNotice(null);
+                    setError(caught?.message ?? 'Unable to save transcript revision.');
+                  }
+                }}
+                style={styles.saveTranscriptButton}
+              >
+                <Text style={styles.footerLinkText}>Save transcript revision</Text>
               </Pressable>
-              <Pressable onPress={async () => {
-                try { setError(null); await agentApi.approveAudioTranscript(transcriptId); setTranscript((value) => value); }
-                catch (caught: any) { setError(caught?.message ?? 'Unable to approve transcript.'); }
-              }} style={styles.saveTranscriptButton}>
-                <Text style={styles.footerLinkText}>Approve transcript for audio</Text>
+              <Pressable
+                onPress={async () => {
+                  try {
+                    setError(null);
+                    setStatusNotice('Approving & generating audio…');
+                    await agentApi.approveAudioTranscript(transcriptId);
+                    setTranscriptStatus('approved');
+                    const result = await agentApi.generateAudio(transcriptId, selectedVoice, 'en');
+                    if (result.audio_status !== 'completed' || !result.playback_url) {
+                      throw new Error(result.error_message ?? 'Audio generation did not complete.');
+                    }
+                    setAudioUrl(result.playback_url);
+                    setStatusNotice('Audio ready! Tap Play above to listen.');
+                  } catch (caught: any) {
+                    setStatusNotice(null);
+                    setError(caught?.message ?? 'Unable to approve or generate audio.');
+                  }
+                }}
+                style={styles.saveTranscriptButton}
+              >
+                <Text style={styles.footerLinkText}>
+                  {transcriptStatus === 'approved' ? 'Approved · Regenerate Audio' : 'Approve transcript & Generate Audio'}
+                </Text>
               </Pressable>
             </View>
+          ) : null}
+          {statusNotice ? (
+            <Text style={{ fontSize: 12, color: theme.colors.green, marginTop: 8, fontWeight: '600' }}>
+              {statusNotice}
+            </Text>
           ) : null}
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
         </View>
@@ -305,7 +406,15 @@ Keep practicing, and try the quick quiz right after this lesson!`
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.presetsRow}
           >
-            {sampleTopics.map((topic) => (
+            {(selectedMaterial
+              ? [
+                  `5-minute podcast on ${selectedMaterial.title}`,
+                  `Explain key concepts from ${selectedMaterial.title}`,
+                  `Real-world examples from ${selectedMaterial.title}`,
+                  'Quick refresher before my quiz',
+                ]
+              : defaultSampleTopics
+            ).map((topic) => (
               <Pressable
                 key={topic}
                 style={styles.presetChip}

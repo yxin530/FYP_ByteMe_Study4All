@@ -39,7 +39,16 @@ export async function generateAudio(input: AudioGenerateInput, user: Authenticat
   const inserted = await db<AudioGenerationRecord[]>('/rest/v1/audio_generations', token, { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(base) });
   const record = inserted[0];
   try {
-    const speech = await generateSpeech({ text: transcript.transcript, voiceId }); const storagePath = `${user.id}/${record.id}.mp3`; await upload(storagePath, speech.audio, speech.contentType, token); const playbackUrl = await signedUrl(storagePath, token);
+    const speech = await generateSpeech({ text: transcript.transcript, voiceId });
+    let storagePath: string | null = `${user.id}/${record.id}.mp3`;
+    let playbackUrl: string;
+    try {
+      await upload(storagePath, speech.audio, speech.contentType, token);
+      playbackUrl = await signedUrl(storagePath, token);
+    } catch {
+      storagePath = null;
+      playbackUrl = `data:${speech.contentType || 'audio/mpeg'};base64,${speech.audio.toString('base64')}`;
+    }
     const completed = (await db<AudioGenerationRecord[]>(`/rest/v1/audio_generations?id=eq.${encodeURIComponent(record.id)}&user_id=eq.${encodeURIComponent(user.id)}`, token, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ audio_status: 'completed', storage_path: storagePath, playback_url: playbackUrl, updated_at: new Date().toISOString() }) }))[0];
     recordAuditEvent({ event: 'audio_generation', action: 'generate', actor: { id: user.id }, resource: { type: 'audio_generation', id: record.id, materialIds: transcript.material_ids, materialVersionHashes: transcript.material_version_hashes }, outcome: 'success' }); return completed;
   } catch (error) {

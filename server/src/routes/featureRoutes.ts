@@ -30,7 +30,7 @@ import {
 import { requireAuth } from '../security/auth.js';
 import type { AuthenticatedRequest } from '../security/auth.js';
 import { routeTutorRequest } from '../services/orchestratorService.js';
-import { generateQuiz, submitQuiz, explainQuizAnswer } from '../services/quizSkill.js';
+import { generateQuiz, submitQuiz, explainQuizAnswer, getQuizReview } from '../services/quizSkill.js';
 import { getLearningProfile } from '../services/learningProfileService.js';
 import { createGroup, createQuest, createRescue, findMatch, listMessages, saveProfile, sendMessage, weeklyQuiz } from '../services/studyFeatureService.js';
 import { groupParamsSchema, groupSchema, matchSchema, messageSchema, questSchema, rescueSchema, studyProfileSchema, weeklyQuizSchema } from '../schemas/studySchemas.js';
@@ -153,6 +153,12 @@ router.post('/quiz/generate', validateBody(generateQuizSchema), async (req, res,
   try {
     const authenticated = req as AuthenticatedRequest & { user: NonNullable<AuthenticatedRequest['user']>; accessToken: string };
     res.status(201).json(await generateQuiz(req.body, authenticated.user, authenticated.accessToken));
+  } catch (error) { next(error); }
+});
+router.get('/quiz/:quizId/review', async (req, res, next) => {
+  try {
+    const authenticated = req as any;
+    res.json(await getQuizReview(String(req.params.quizId), authenticated.user, authenticated.accessToken));
   } catch (error) { next(error); }
 });
 router.post('/quiz/submit', validateBody(submitQuizSchema), async (req, res, next) => {

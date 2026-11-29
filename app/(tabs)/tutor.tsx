@@ -33,13 +33,13 @@ import {
 import { materialsApi, tutorApi, type MaterialItem } from '@/lib/api';
 import { theme } from '@/lib/theme';
 
-type Screen = 'new' | 'thinking' | 'answer' | 'error' | 'practice';
+type Screen = 'new' | 'thinking' | 'answer' | 'error';
 
-const suggestions = [
-  'Explain quadratic equations simply',
-  'Quiz me on Python loops',
-  'Summarise Chapter 3 – Quadratics.pdf',
-  'What should I revise this week?',
+const defaultSuggestions = [
+  'Summarise my uploaded notes',
+  'Explain the key concepts simply',
+  'Create practice questions from my materials',
+  'What should I revise based on my notes?',
 ];
 
 export default function Tutor() {
@@ -62,10 +62,6 @@ export default function Tutor() {
     if (!message) return;
     setDraft('');
     setQuestion(message);
-    if (message.toLowerCase().includes('practice') || message.toLowerCase().includes('quiz')) {
-      setScreen('practice');
-      return;
-    }
     setScreen('thinking');
     try {
       const selectedMaterials = selected === 'All my materials' ? materials : materials.filter((item) => item.title === selected);
@@ -135,7 +131,21 @@ export default function Tutor() {
           </Pressable>
 
           {screen === 'new' ? (
-            <NewChat draft={draft} setDraft={setDraft} onSubmit={submit} />
+            <NewChat
+              draft={draft}
+              setDraft={setDraft}
+              onSubmit={submit}
+              suggestions={
+                materials.length > 0
+                  ? [
+                      `Summarise ${materials[0].title}`,
+                      `Explain key concepts in ${materials[0].title}`,
+                      'Create practice questions from my materials',
+                      'What should I revise based on my notes?',
+                    ]
+                  : defaultSuggestions
+              }
+            />
           ) : (
               <Conversation
               screen={screen}
@@ -148,10 +158,7 @@ export default function Tutor() {
                 setTimeout(() => setCopied(false), 2000);
               }}
               onSubmit={submit}
-              onRetry={() => {
-                setScreen('thinking');
-                setTimeout(() => setScreen('answer'), 700);
-              }}
+              onRetry={() => submit(question)}
             />
           )}
 
@@ -180,10 +187,12 @@ function NewChat({
   draft,
   setDraft,
   onSubmit,
+  suggestions,
 }: {
   draft: string;
   setDraft: (value: string) => void;
   onSubmit: (value?: string) => void;
+  suggestions: string[];
 }) {
   const { user } = useAuth();
   const firstName = user?.name?.trim().split(/\s+/)[0] || 'there';
@@ -272,37 +281,6 @@ function Conversation({
     );
   }
 
-  if (screen === 'practice') {
-    return (
-      <View>
-        <Bubble text="Generate 5 practice questions" />
-        <View style={s.answer}>
-          <Text style={s.answerTitle}>Factorising Quadratics Quiz Prep</Text>
-          <Text style={s.answerText}>
-            Here are 5 practice questions extracted from Chapter 3, ordered by difficulty:
-          </Text>
-          {[
-            'Q1 · Solve x² + 5x + 6 = 0',
-            'Q2 · Solve x² − 7x + 10 = 0',
-            'Q3 · Solve 2x² + 7x + 3 = 0',
-          ].map((item) => (
-            <View style={s.questionItem} key={item}>
-              <Text style={s.questionItemText}>{item}</Text>
-            </View>
-          ))}
-          <Text style={s.moreQuestionsText}>+ 2 more questions ready in interactive quiz mode</Text>
-        </View>
-
-        {/* Start as a quiz CTA -> routes to /quiz */}
-        <Pressable style={s.primaryAction} onPress={() => router.push('/quiz')}>
-          <Target size={18} color="#FFFFFF" />
-          <Text style={s.primaryActionText}>Start Interactive Quiz (5 questions)</Text>
-        </Pressable>
-        <Text style={s.note}>Step-by-step scoring and explanations appear upon submission.</Text>
-      </View>
-    );
-  }
-
   return (
     <View>
       <Bubble text={question} />
@@ -310,7 +288,7 @@ function Conversation({
         <View style={s.answerHeader}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Sparkles size={16} color={theme.colors.violet} />
-            <Text style={s.answerTitle}>Solve by factorising</Text>
+            <Text style={s.answerTitle}>AI Tutor Response</Text>
           </View>
           {/* Audio Lesson studio button */}
           <Pressable

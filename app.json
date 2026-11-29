@@ -11,7 +11,8 @@
       "expo-asset",
       "expo-notifications",
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-audio"
     ],
     "ios": {
       "bundleIdentifier": "com.yx1nnn.aistudy4all",

@@ -41,8 +41,8 @@ export default function Profile() {
     materialsApi.list().then((m) => setMaterialsCount(m.length)).catch(() => {});
   }, []);
 
-  const displayName = user?.name || 'Aina Rahman';
-  const displayEmail = user?.email || 'aina.rahman@student.edu.my';
+  const displayName = user?.name || 'Student';
+  const displayEmail = user?.email || '';
   const displayLevel = user?.level ? `${user.level} · Computer Science` : 'Year 2 · Computer Science';
   const initials = displayName
     .split(' ')

@@ -248,18 +248,32 @@ export async function uploadMaterialBinary(
     const buffer = Buffer.from(input.dataBase64, 'base64');
     const mime = input.mimeType || 'application/octet-stream';
 
-    // 2. Upload to Supabase storage
-    await uploadToSupabaseStorage(storagePath, buffer, mime, token);
+    // 2. Upload to Supabase storage (best-effort if bucket is not provisioned)
+    let storedPath: string | null = storagePath;
+    try {
+      await uploadToSupabaseStorage(storagePath, buffer, mime, token);
+    } catch {
+      storedPath = null;
+    }
 
     // 3. Extract content format-specifically
     const normalizedType = (
-      material.material_type === 'document' ? 'doc' : material.material_type
+      material.material_type === 'document'
+        ? 'doc'
+        : material.material_type
     ) as 'pdf' | 'image' | 'text' | 'doc';
+
+    const textFallback =
+      normalizedType === 'text' || normalizedType === 'doc'
+        ? buffer.toString('utf8')
+        : material.extracted_text ?? undefined;
 
     const extraction = await extractContent({
       fileType: normalizedType,
+      content: textFallback,
       buffer,
       fileName: input.fileName,
+      mimeType: mime,
     });
 
     // 4. Transition to 'ready'
@@ -270,7 +284,7 @@ export async function uploadMaterialBinary(
         method: 'PATCH',
         headers: { prefer: 'return=representation' },
         body: JSON.stringify({
-          storage_path: storagePath,
+          storage_path: storedPath,
           processing_status: 'ready',
           version_hash: extraction.versionHash,
           extracted_text: extraction.extractedText,
@@ -352,7 +366,11 @@ export async function processMaterial(
     }
 
     const normalizedType = (
-      material.material_type === 'document' ? 'doc' : material.material_type
+      !fileBuffer && contentToExtract
+        ? 'text'
+        : material.material_type === 'document'
+          ? 'doc'
+          : material.material_type
     ) as 'pdf' | 'image' | 'text' | 'doc';
 
     const extraction = await extractContent({

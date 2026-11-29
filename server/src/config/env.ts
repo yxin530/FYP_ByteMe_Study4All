@@ -19,7 +19,7 @@ export const env = {
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY,
   llmProvider: process.env.LLM_PROVIDER ?? 'gemini',
   llmApiKey: process.env.LLM_API_KEY ?? process.env.GEMINI_API_KEY ?? process.env.OPENAI_API_KEY,
-  llmModel: process.env.LLM_MODEL ?? 'gemini-2.5-flash',
+  llmModel: process.env.LLM_MODEL ?? 'gemini-flash-lite-latest',
   llmBaseUrl: (process.env.LLM_BASE_URL ?? 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, ''),
   elevenLabsApiKey: process.env.ELEVENLABS_API_KEY,
   elevenLabsBaseUrl: (process.env.ELEVENLABS_BASE_URL ?? 'https://api.elevenlabs.io').replace(/\/$/, ''),

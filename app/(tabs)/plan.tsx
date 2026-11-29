@@ -25,60 +25,44 @@ import { router } from 'expo-router';
 import { theme } from '@/lib/theme';
 import { profileApi, type LearningProfile } from '@/lib/api';
 
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEKDAY_FULL: Record<string, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+};
+
 type Task = {
   title: string;
   subject: string;
   duration: string;
   state: 'done' | 'progress' | 'todo';
+  day: string;
   isQuiz?: boolean;
+  reason?: string;
 };
 
-const initialTasks: Task[] = [
-  {
-    title: 'Read Chapter 3 quadratics notes',
-    subject: 'Mathematics',
-    duration: '30 min',
-    state: 'done',
-  },
-  {
-    title: 'Mean & median exercises',
-    subject: 'Statistics',
-    duration: '25 min',
-    state: 'done',
-  },
-  {
-    title: 'Python loops practice quiz',
-    subject: 'Programming',
-    duration: '20 min',
-    state: 'progress',
-    isQuiz: true,
-  },
-  {
-    title: 'Revise quadratic equations',
-    subject: 'Mathematics',
-    duration: '45 min',
-    state: 'todo',
-    isQuiz: true,
-  },
-];
-
 export default function Plan() {
-  const [tasks, setTasks] = useState(initialTasks);
-  const [day, setDay] = useState('Mon');
+  const todayShort = WEEKDAY_SHORT[new Date().getDay()];
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [day, setDay] = useState<string>(todayShort);
   const [weekOffset, setWeekOffset] = useState(0);
   const [details, setDetails] = useState<Task | null>(null);
   const [rebalance, setRebalance] = useState(false);
-  const [empty, setEmpty] = useState(false);
   const [profile, setProfile] = useState<LearningProfile | null>(null);
   const [planLoading, setPlanLoading] = useState(true);
 
-  // On mount: load user profile and derive a personalised task list
+  // On mount: load user profile and derive a personalised task list distributed across days
   useEffect(() => {
     profileApi
       .get()
       .then((p) => {
         setProfile(p);
-        const derived: Task[] = [];
+        const derived: Omit<Task, 'day'>[] = [];
 
         // Weak topics → revision tasks
         for (const w of (p.weakTopics ?? []).slice(0, 3)) {
@@ -88,6 +72,7 @@ export default function Plan() {
             duration: '30 min',
             state: 'todo',
             isQuiz: false,
+            reason: `Your current mastery on ${w.topic} (${w.subject}) is ${w.percentage}%. A focused review will strengthen this topic.`,
           });
         }
 
@@ -99,6 +84,7 @@ export default function Plan() {
             duration: '20 min',
             state: 'todo',
             isQuiz: r.action.toLowerCase().includes('quiz'),
+            reason: r.reason,
           });
         }
 
@@ -111,16 +97,25 @@ export default function Plan() {
             duration: '15 min',
             state: 'todo',
             isQuiz: false,
+            reason: `Reinforce your recent ${subj} quiz with a quick audio summary.`,
           });
         }
 
-        if (derived.length > 0) {
-          setTasks(derived);
-        }
+        const startIdx = new Date().getDay();
+        const scheduled: Task[] = derived.map((t, idx) => ({
+          ...t,
+          day: WEEKDAY_SHORT[(startIdx + idx) % 7],
+        }));
+
+        setTasks(scheduled);
       })
-      .catch(() => {/* keep initial fallback tasks */})
+      .catch(() => {
+        setTasks([]);
+      })
       .finally(() => setPlanLoading(false));
   }, []);
+
+  const dayTasks = weekOffset === 0 ? tasks.filter((t) => t.day === day) : [];
 
   if (details) {
     return (
@@ -220,10 +215,7 @@ export default function Plan() {
                 {weekDays.map(([name, date]) => (
                   <Pressable
                     key={name}
-                    onPress={() => {
-                      setDay(name);
-                      setEmpty(name === 'Sun');
-                    }}
+                    onPress={() => setDay(name)}
                     style={[s.day, day === name && s.daySelected]}
                   >
                     <Text style={[s.dayName, day === name && s.dayNameActive]}>
@@ -240,34 +232,37 @@ export default function Plan() {
           );
         })()}
 
-        {empty ? (
+        {!planLoading && dayTasks.length === 0 ? (
           <EmptyDay
-            addTask={() => setEmpty(false)}
+            addTask={() => router.push('/quiz')}
             planAI={() => setRebalance(true)}
           />
         ) : (
           <>
             {/* Daily summary */}
             {(() => {
-              const doneCount = tasks.filter((t) => t.state === 'done').length;
-              const totalCount = tasks.length;
+              const doneCount = dayTasks.filter((t) => t.state === 'done').length;
+              const totalCount = dayTasks.length;
               const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
-              const totalMins = tasks.reduce((sum, t) => {
+              const totalMins = dayTasks.reduce((sum, t) => {
                 const m = parseInt(t.duration, 10);
                 return sum + (isNaN(m) ? 0 : m);
               }, 0);
-              const doneMins = tasks
+              const doneMins = dayTasks
                 .filter((t) => t.state === 'done')
                 .reduce((sum, t) => {
                   const m = parseInt(t.duration, 10);
                   return sum + (isNaN(m) ? 0 : m);
                 }, 0);
               const leftMins = totalMins - doneMins;
-              const today = new Date().toLocaleDateString('en-US', { weekday: 'long' });
+              const isToday = day === todayShort && weekOffset === 0;
+              const dayFullName = WEEKDAY_FULL[day] ?? day;
               return (
                 <View style={s.summary}>
                   <View>
-                    <Text style={s.summaryTitle}>Today · {today}</Text>
+                    <Text style={s.summaryTitle}>
+                      {isToday ? `Today · ${dayFullName}` : dayFullName}
+                    </Text>
                     {planLoading ? (
                       <ActivityIndicator size="small" color={theme.colors.secondary} style={{ marginTop: 4 }} />
                     ) : (
@@ -301,42 +296,16 @@ export default function Plan() {
                 <Text style={s.review}>Review</Text>
               </Pressable>
             )}
-            {!profile && (
-              <Pressable
-                style={s.rebalanceCard}
-                onPress={() => setRebalance(true)}
-              >
-                <Sparkles size={20} color={theme.colors.violet} />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rebalanceTitle}>
-                    You missed 2 tasks last weekend.
-                  </Text>
-                  <Text style={s.rebalanceSub}>
-                    Let the AI Study Planner rebalance your remaining week?
-                  </Text>
-                </View>
-                <Text style={s.review}>Review</Text>
-              </Pressable>
-            )}
 
             {/* Task list */}
             <Text style={s.tasksHeading}>{day}&apos;s Schedule</Text>
-            {(() => {
-              const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-              const dayIdx = Math.max(0, dayNames.indexOf(day));
-              const shift = (dayIdx + Math.abs(weekOffset)) % Math.max(1, tasks.length);
-              const rotated = [
-                ...tasks.slice(shift),
-                ...tasks.slice(0, shift),
-              ].slice(0, dayIdx % 2 === 0 ? tasks.length : Math.max(2, tasks.length - 1));
-              return rotated.map((task) => (
-                <TaskCard
-                  key={`${weekOffset}-${day}-${task.title}`}
-                  task={task}
-                  onPress={() => setDetails(task)}
-                />
-              ));
-            })()}
+            {dayTasks.map((task) => (
+              <TaskCard
+                key={`${weekOffset}-${day}-${task.title}`}
+                task={task}
+                onPress={() => setDetails(task)}
+              />
+            ))}
           </>
         )}
       </ScrollView>
@@ -462,15 +431,15 @@ function TaskDetails({
             <Text style={s.whyTitle}>Why this task was scheduled?</Text>
           </View>
           <Text style={s.whyBody}>
-            You scored 2/4 on factorising in your last quiz. A focused review now will solidify foundational algebra before exams.
+            {task.reason || `Recommended based on your ${task.subject} study profile and recent activity.`}
           </Text>
         </View>
 
         <Text style={s.sectionTitle}>Checklist Steps</Text>
         {[
-          'Re-read Chapter 3 notes, pages 10–14',
+          `Review your ${task.subject} uploaded materials`,
           'Ask the AI Tutor 2 clarifying questions',
-          'Complete 5-minute practice quiz',
+          'Complete a quick practice quiz to verify mastery',
         ].map((step, i) => (
           <Pressable
             key={step}
