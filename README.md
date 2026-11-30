@@ -158,14 +158,28 @@ erDiagram
 
 ### Mobile App
 
+The backend is hosted at `https://study4all.onrender.com`, so you do not need to run the backend locally unless you are modifying `server/`.
+
+1. Copy `.env.example` to `.env.local` and set:
+   ```env
+   EXPO_PUBLIC_API_URL=https://study4all.onrender.com
+   ```
+2. Install dependencies and start Expo:
+   ```bash
+   npm install
+   npm run start
+   ```
+   > **Note:** After changing `.env.local`, restart Expo with cache cleared (`npx expo start -c`). On the free Render tier, the first request after 15 minutes of inactivity may take ~30–50 seconds to wake up.
+
+Useful checks:
 ```bash
-npm install
-npm run start
 npm run typecheck
 npm run test:auth
 ```
 
-### Backend Server
+### Backend Server (Optional — Local Development)
+
+Only needed if you are developing or testing backend changes locally:
 
 ```bash
 cd server
