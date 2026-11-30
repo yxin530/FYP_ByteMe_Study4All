@@ -4,7 +4,14 @@
     "strict": true,
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
-    "paths": { "@/*": ["./*"] }
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
   },
-  "exclude": ["server", "test"]
+  "exclude": [
+    "server",
+    "test"
+  ]
 }
