@@ -1,7 +1,8 @@
 import { clearSession, getSession, type AuthSession, type AuthUser } from './sessionStore';
 
 function getApiUrl(): string {
-  return process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
+  const url = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
+  return url.replace(/\/+$/, '');
 }
 
 export class ApiClientError extends Error {
